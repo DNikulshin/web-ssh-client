@@ -31,8 +31,17 @@ node_major=$(node -p 'Number(process.versions.node.split(".")[0])')
 [ "$node_major" -ge 22 ] || die "node $node_major: нужен >= 22.5 (node:sqlite)"
 command -v nginx >/dev/null || die "нет nginx"
 [ -f /etc/ssl/dnikulshin/fullchain.pem ] || die "нет wildcard-сертификата /etc/ssl/dnikulshin/fullchain.pem"
-[ -f /etc/nginx/.dev_htpasswd ] || die "нет /etc/nginx/.dev_htpasswd (basic-auth в конфиге nginx)"
-ss -ltn "( sport = :$APP_PORT )" | grep -q LISTEN && die "порт $APP_PORT уже занят"
+[ -f /etc/nginx/snippets/authelia-authrequest.conf ] || die "нет /etc/nginx/snippets/authelia-*.conf (второй замок в конфиге nginx)"
+
+# Порт может держать собственный сервис — это штатное обновление: останавливаем юнит перед
+# заменой кода и поднимаем его ниже. `KillMode=process` оставляет воркеры сессий живыми.
+# Чужой процесс на порту — ошибка: без этого сервис молча не встанет на занятый порт.
+if ss -ltn "( sport = :$APP_PORT )" | grep -q LISTEN; then
+  systemctl is-active --quiet web-ssh \
+    || die "порт $APP_PORT занят не web-ssh: $(ss -ltnp 2>/dev/null | grep ":$APP_PORT" || true)"
+  step "остановка web-ssh на время обновления (сессии в воркерах не рвутся)"
+  systemctl stop web-ssh
+fi
 
 # ── пользователь и каталоги ──────────────────────────────────────────────────────────
 step "пользователь webssh"
@@ -86,19 +95,22 @@ echo "nginx перечитал конфиг"
 
 # ── проверка через сам прокси ────────────────────────────────────────────────────────
 step "проверка через nginx (с хоста, по реальному имени)"
-# basic-auth включён: без -u здесь честный 401 — это и есть проверка, что server-блок выбран.
+# Второй замок включён (Authelia): без сессии nginx отдаёт 302 на портал, а не форму входа.
+# 200 сюда тоже попадает — если проверка идёт с уже открытой сессией или Authelia недоступна
+# и nginx отдаёт 500; последнее видно по коду и требует разбора, а не тишины.
 # Ретраи: reload nginx асинхронный, первый запрос может попасть в старые воркеры и получить
 # reject handshake по SNI. Провал проверки не должен валить установку: сервис уже поставлен,
 # и падать в конце — значит оставить владельца без внятного итога.
 code=000
 for _ in $(seq 1 20); do
   code=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/" 2>/dev/null || true)
-  case "$code" in 401|200) break ;; esac
+  case "$code" in 302|200) break ;; esac
   sleep 0.5
 done
 case "$code" in
-  401|200) echo "GET / -> $code (401 без basic-auth — ожидаемо, server-блок выбран)" ;;
-  *) echo "ВНИМАНИЕ: через nginx получили $code вместо 401/200 — смотреть nginx -T и SSL SNI" ;;
+  302) echo "GET / -> 302 на портал Authelia (ожидаемо: без сессии наружу ничего не отдаётся)" ;;
+  200) echo "GET / -> 200 (сессия Authelia уже есть в этом окружении)" ;;
+  *) echo "ВНИМАНИЕ: через nginx получили $code вместо 302/200 — смотреть nginx -T, Authelia и SSL SNI" ;;
 esac
 echo
 echo "Готово. Дальше:"

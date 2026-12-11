@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request as httpsRequest } from 'node:https';
+import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import WebSocket from 'ws';
 
@@ -14,8 +15,14 @@ import WebSocket from 'ws';
  * входа работает» — ровно та поломка, которую он не поймает.
  *
  * Конфиг берётся боевой — `deploy/nginx/ssh.dnikulshin.ru.conf`; в тесте подменяются
- * только порт, сертификат и файл basic-auth. Смысл проверки — что этот файл, попав на
- * хост, действительно пропускает кадры, а не только HTTP.
+ * только порт, сертификат, путь к snippets и адрес Authelia. Смысл проверки — что этот
+ * файл, попав на хост, действительно пропускает кадры, а не только HTTP, и что без сессии
+ * второго замка наружу не отдаётся ничего.
+ *
+ * Второй замок — Authelia (`/etc/nginx/snippets/authelia-*.conf`, вне этого репозитория).
+ * Если эти файлы читаются с машины, берутся они; иначе подставляется их эквивалент.
+ * Вместо Authelia слушает заглушка: сессия есть — 200 и `Remote-User`, нет — 401 с адресом
+ * возврата, как у настоящего портала.
  *
  * Гейтед: без `nginx` и `openssl` тест пропускается, а не «проходит».
  */
@@ -40,7 +47,46 @@ const { buildServer } = await import('../src/web/server.ts');
 const { killSession } = await import('../src/hub/manager.ts');
 const { encodeControl } = await import('../src/proto/frames.ts');
 
-const BASIC = { user: 'tester', password: 'proxy-pass' };
+// Сессия Authelia в заглушке: настоящий портал проверяет cookie и срок жизни, здесь важно
+// только «пускает / не пускает», чтобы проверить сам замок и путь кадров через него.
+const AUTHELIA_COOKIE = 'authelia_session=ok';
+const AUTHELIA_LOCATION = '/etc/nginx/snippets/authelia-location.conf';
+const AUTHELIA_AUTHREQUEST = '/etc/nginx/snippets/authelia-authrequest.conf';
+
+/**
+ * Сниппеты Authelia лежат в `/etc/nginx/snippets` и в репозиторий не входят: их ставит
+ * шлюз на хосте. Читаем боевые, если они есть; иначе — их эквивалент, чтобы тест не был
+ * привязан к одной машине и не «проходил» молча.
+ */
+function autheliaSnippet(path: string, fallback: string): string {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return fallback;
+  }
+}
+
+function startAuthzStub(): Promise<{ server: HttpServer; port: number }> {
+  const server = createHttpServer((req, res) => {
+    if ((req.headers.cookie ?? '').includes(AUTHELIA_COOKIE)) {
+      res.writeHead(200, { 'Remote-User': 'owner', 'Remote-Groups': 'admins' });
+      res.end();
+      return;
+    }
+    // Как настоящий портал: 401 и адрес, куда вернуть браузер (rd — исходный URL).
+    const original = String(req.headers['x-original-url'] ?? '');
+    res.writeHead(401, {
+      Location: `https://auth.dnikulshin.ru:8443/?rd=${encodeURIComponent(original)}`,
+    });
+    res.end();
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({ server, port: typeof addr === 'object' && addr ? addr.port : 0 });
+    });
+  });
+}
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -64,7 +110,7 @@ function http(
   port: number,
   method: string,
   path: string,
-  opts: { cookie?: string; json?: unknown; basic?: boolean } = {},
+  opts: { cookie?: string; json?: unknown; auth?: boolean } = {},
 ): Promise<Reply> {
   const body = opts.json === undefined ? null : Buffer.from(JSON.stringify(opts.json));
   const headers: Record<string, string> = {};
@@ -72,10 +118,10 @@ function http(
     headers['content-type'] = 'application/json';
     headers['content-length'] = String(body.length);
   }
-  if (opts.cookie) headers.cookie = opts.cookie;
-  if (opts.basic !== false) {
-    headers.authorization = `Basic ${Buffer.from(`${BASIC.user}:${BASIC.password}`).toString('base64')}`;
-  }
+  // Без сессии Authelia nginx обязан не пустить вовсе — так и проверяется замок.
+  const cookies = [opts.cookie, opts.auth === false ? undefined : AUTHELIA_COOKIE]
+    .filter((c): c is string => Boolean(c));
+  if (cookies.length) headers.cookie = cookies.join('; ');
   return new Promise((resolve, reject) => {
     const req = httpsRequest(
       // Самоподписанный сертификат теста: проверять его нечем и не нужно.
@@ -107,8 +153,7 @@ test('nginx: HTTP и WS-прокси кадров через боевой кон
   await app.listen({ host: '127.0.0.1', port: appPort });
 
   const created: string[] = [];
-  const htpasswd = join(prefix, 'htpasswd');
-  writeFileSync(htpasswd, `${BASIC.user}:${execFileSync('openssl', ['passwd', '-apr1', BASIC.password], { encoding: 'utf8' }).trim()}\n`);
+  const authz = await startAuthzStub();
   execFileSync('openssl', [
     'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
     '-subj', '/CN=ssh.dnikulshin.ru',
@@ -118,12 +163,41 @@ test('nginx: HTTP и WS-прокси кадров через боевой кон
   const nginxConf = join(prefix, 'nginx.conf');
   const siteConf = join(prefix, 'site.conf');
   // Подстановки ровно те, что зависят от машины; остальное — байт в байт боевой файл.
+  const AUTHELIA_UPSTREAM = 'http://127.0.0.1:9091/api/authz/auth-request';
+  const snippetDir = join(prefix, 'snippets');
+  mkdirSync(snippetDir, { recursive: true });
+  const snippets: Array<[string, string]> = [
+    ['authelia-location.conf', `location /internal/authelia/authz {
+    internal;
+    proxy_pass ${AUTHELIA_UPSTREAM};
+    proxy_set_header X-Original-Method $request_method;
+    proxy_set_header X-Original-URL $scheme://$http_host$request_uri;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-URI $request_uri;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header Content-Length "";
+    proxy_set_header Connection "";
+    proxy_pass_request_body off;
+    proxy_http_version 1.1;
+}`],
+    ['authelia-authrequest.conf', `auth_request /internal/authelia/authz;
+auth_request_set $redirection_url $upstream_http_location;
+auth_request_set $auth_user $upstream_http_remote_user;
+error_page 401 =302 $redirection_url;`],
+  ];
+  for (const [name, fallback] of snippets) {
+    const body = autheliaSnippet(join('/etc/nginx/snippets', name), fallback)
+      .replaceAll(AUTHELIA_UPSTREAM, `http://127.0.0.1:${authz.port}/api/authz/auth-request`);
+    writeFileSync(join(snippetDir, name), body);
+  }
+
   const site = readFileSync(join(REPO, 'deploy/nginx/ssh.dnikulshin.ru.conf'), 'utf8')
     .replace('listen 443 ssl;', `listen 127.0.0.1:${proxyPort} ssl;`)
     .replace('server 127.0.0.1:3030;', `server 127.0.0.1:${appPort};`)
     .replaceAll('/etc/ssl/dnikulshin/fullchain.pem', join(prefix, 'fullchain.pem'))
     .replaceAll('/etc/ssl/dnikulshin/key.pem', join(prefix, 'key.pem'))
-    .replaceAll('/etc/nginx/.dev_htpasswd', htpasswd);
+    .replaceAll('/etc/nginx/snippets/', `${snippetDir}/`);
   writeFileSync(siteConf, site);
   for (const dir of ['logs', 'body', 'proxy', 'fcgi', 'uwsgi', 'scgi']) mkdirSync(join(prefix, dir), { recursive: true });
   writeFileSync(nginxConf, `
@@ -152,6 +226,7 @@ http {
   t.after(async () => {
     for (const ws of sockets) ws.terminate();
     nginx(['-s', 'stop']);
+    authz.server.close();
     for (const id of created) await killSession(db, id).catch(() => {});
     await app.close();
     db.close();
@@ -159,9 +234,12 @@ http {
     rmSync(prefix, { recursive: true, force: true });
   });
 
-  // 1. Замок nginx: без basic-auth не отдаётся даже форма входа.
-  const noAuth = await http(proxyPort, 'GET', '/', { basic: false });
-  assert.equal(noAuth.status, 401, 'без basic-auth nginx обязан отвечать 401');
+  // 1. Второй замок: без сессии Authelia nginx не отдаёт даже форму входа, а уводит на портал.
+  const noAuth = await http(proxyPort, 'GET', '/', { auth: false });
+  assert.equal(noAuth.status, 302, 'без сессии Authelia nginx обязан уводить на портал');
+  const redirect = String(noAuth.headers.location ?? '');
+  assert.match(redirect, /auth\.dnikulshin\.ru/, `Location без адреса портала: ${redirect}`);
+  assert.match(redirect, /rd=/, 'в адресе возврата нет rd — после входа уйдёт не туда');
 
   // 2. Через прокси — статика, API и заголовки.
   const index = await http(proxyPort, 'GET', '/');
@@ -209,7 +287,7 @@ http {
   const frames: Buffer[] = [];
   const ws = new WebSocket(`wss://127.0.0.1:${proxyPort}/ws/session/${encodeURIComponent(sessionId)}`, {
     rejectUnauthorized: false,
-    headers: { authorization: `Basic ${Buffer.from(`${BASIC.user}:${BASIC.password}`).toString('base64')}`, cookie },
+    headers: { cookie: `${cookie}; ${AUTHELIA_COOKIE}` },
   });
   sockets.push(ws);
   // Как браузер: без attach воркер не начинает стримить вывод (см. public/js/app.js).

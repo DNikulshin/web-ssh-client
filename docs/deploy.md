@@ -11,27 +11,38 @@
 | Окружение | `/etc/web-ssh/web-ssh.env` (root:root, 0600) | секретов в нём нет, но менять его должен только root |
 | Сервис | `web-ssh.service`, пользователь `webssh` | `KillMode=process` — restart не рвёт терминалы |
 | Вход снаружи | nginx: `deploy/nginx/ssh.dnikulshin.ru.conf` → `127.0.0.1:3030` | приложение наружу не смотрит |
+| Второй замок | Authelia: `snippets/authelia-*.conf` в vhost'е | приложение само не держит TOTP и rate limit |
+
+Первый замок — Authelia (`auth.dnikulshin.ru`, контейнер из `~/gateway`), и он общий с
+`pi`/`code`/`photo-drop`: правило `access_control.rules` одно на все домены, ошибка в его
+YAML запирает все сервисы сразу. Сниппеты `authelia-*.conf` лежат в `/etc/nginx/snippets`
+и в этот репозиторий не входят; в git — только vhost, который их включает.
 
 Сертификат — существующий wildcard `*.dnikulshin.ru`
 (`/etc/ssl/dnikulshin/fullchain.pem`, `key.pem`), отдельный выпуск для `ssh` не нужен.
 Автопродления wildcard'а на хосте нет: это отдельная задача (`hair-lab/deploy/cert/install.md`).
 
-## Что проверено, а что нет
+## Что проверено
 
-Проверено на этой машине (24.11.2026):
+Проверено на этой машине:
 
+- **Установка выполнена 24.11.2026** и работает: `web-ssh.service` active, `/opt/web-ssh`,
+  `/var/lib/web-ssh`, `/etc/web-ssh` на месте, `curl -sS http://127.0.0.1:3030/api/health` →
+  `{"status":"ok"}`, `https://ssh.dnikulshin.ru:8443/` → 302 на портал Authelia.
 - `pnpm build` → `dist/`; релизный архив собирается и распаковывается как самостоятельный:
   сервис стартует из `dist/index.js` без `src/`, отдаёт `/`, `/vendor/xterm/**`, `/api/health`
   (права `web-ssh.db`, `master.key` — `0600`).
 - `deploy/nginx/ssh.dnikulshin.ru.conf` проходит `nginx -t` (nginx 1.28.3) и держит **реальный
   WebSocket**: `test/nginx-proxy.test.ts` поднимает nginx с этим конфигом (подменены только порт,
-  сертификат и файл basic-auth), регистрирует владельца, создаёт креды/хост/сессию и получает
-  кадры терминала через `wss://` — то есть upgrade-локация не «на бумаге».
-- `node tools/verify.mjs` → 21 тест (20 проходят, реальный SSH пропускается без переменных).
+  сертификат, путь к snippets и адрес Authelia — вместо неё заглушка), без сессии второго
+  замка получает 302 на портал, с сессией регистрирует владельца, создаёт креды/хост/сессию
+  и получает кадры терминала через `wss://` — то есть upgrade-локация не «на бумаге».
+- `node tools/verify.mjs` → 24 теста (22 проходят, реальный SSH и SFTP пропускаются без
+  `WEB_SSH_TEST_*`).
 
-Не проверено: установка на боевой путь (нужен root — см. ниже). Пока владелец не выполнил
-`install-host.sh`, сервис на хосте не запущен, а `ssh.dnikulshin.ru:8443` отвечает
-`tlsv1 unrecognized name` (нет server-блока для этого имени).
+Файл vhost'а в репозитории держится **побайтно равным** тому, что лежит в
+`/etc/nginx/conf.d/ssh.dnikulshin.ru.conf`: `install-host.sh` перезаписывает боевой файл
+своим, поэтому правка только на хосте потеряется при следующем обновлении.
 
 ## Установка
 
@@ -47,6 +58,10 @@ sudo deploy/install-host.sh artifacts/release/web-ssh-<коммит>.tar.gz
 пользователя `webssh`, каталоги, ставит юнит и конфиг nginx, перезапускает сервис, проверяет
 `/api/health` и `nginx -t`. Данные и `/etc/web-ssh/web-ssh.env` существующие не перезаписывает.
 
+Повторный запуск на уже работающем хосте — это штатное обновление: скрипт останавливает
+`web-ssh` на время замены кода (воркеры сессий живут отдельно и не рвутся) и не падает на
+занятом порту 3030. Чужой процесс на этом порту — ошибка и повод разобраться, а не обходить.
+
 Проверить, что сервис жив, можно и вручную:
 
 ```bash
@@ -61,8 +76,8 @@ sudo journalctl -u web-ssh -n 50 --no-pager
 Подробная инструкция для того, кто будет этим пользоваться (креды, ключи, хосты, ошибки) —
 `docs/usage.md`. Ниже — только административная часть.
 
-1. Открыть https://ssh.dnikulshin.ru:8443 — сначала спросит basic-auth (`dev` из
-   `/etc/nginx/.dev_htpasswd`), затем форма регистрации владельца.
+1. Открыть https://ssh.dnikulshin.ru:8443 — сначала второй замок: Authelia уведёт на
+   `auth.dnikulshin.ru:8443` (логин + второй фактор), после входа — форма регистрации владельца.
 2. Зарегистрировать владельца (пароль — только через менеджер паролей).
 3. **Сразу** закрыть регистрацию и перезапустить сервис:
 
@@ -92,15 +107,18 @@ Restart веб-слоя терминалы не рвёт: воркеры сес�
 ## Проверка снаружи
 
 ```bash
-curl -sSI https://ssh.dnikulshin.ru:8443/          # 401 без basic-auth — это норма
-curl -sS  https://ssh.dnikulshin.ru:8443/api/health # 401 без basic-auth
+curl -sSI https://ssh.dnikulshin.ru:8443/            # 302 на auth.dnikulshin.ru — это норма
+curl -sS  https://ssh.dnikulshin.ru:8443/api/health # тоже 302: без сессии Authelia не отдаётся ничего
 ```
 
-С хоста, без выхода наружу: `curl -sS --resolve ssh.dnikulshin.ru:443:127.0.0.1 -u dev:... https://ssh.dnikulshin.ru/api/health`.
+С хоста, без выхода наружу: `curl -sS --resolve ssh.dnikulshin.ru:443:127.0.0.1 -b '<cookie Authelia>' https://ssh.dnikulshin.ru/api/health`.
+Второй замок проверяется живьём в `test/nginx-proxy.test.ts` (там вместо Authelia — заглушка,
+которая так же отдаёт 401 с адресом возврата).
 
 ## Что осталось за рамками этого деплоя
 
-- TOTP и ограничение частоты входов в приложении: сейчас перебор пароля тормозит только
-  `limit_req zone=wssh_auth` (10 r/m, burst 5) и basic-auth.
+- TOTP в самом приложении: снаружи вход закрыт вторым фактором Authelia, но учётка
+  приложения остаётся однофакторной (и её перебор тормозит только `limit_req zone=wssh_auth`,
+  10 r/m, burst 5). Поднять TOTP внутри — отдельная работа, а не настройка nginx.
 - Сверка `known_hosts` (ADR-007) — ключ SSH-хоста не проверяется.
 - Продление wildcard-сертификата — не на этом хосте.
