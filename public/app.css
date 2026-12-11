@@ -305,3 +305,73 @@ button { font-family: inherit; }
   .grid-2 { grid-template-columns: 1fr; }
   .overlay { padding: 16px 12px 40px; }
 }
+
+/* ── Файлы (SFTP) ─────────────────────────────────────────────────────────
+   Панель живёт поверх терминала: на телефоне это единственный способ дотянуться
+   до камеры и галереи, не теряя консоль. Список плотный, действия — иконками,
+   потому что горизонтального места на 375 px нет. */
+.files-sheet { max-width: 780px; }
+.files-host { color: var(--faint); font-weight: 400; font-family: var(--mono); font-size: 11.5px; margin-left: 6px; }
+.files-bar {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 8px 10px; margin-bottom: 10px;
+  background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: var(--r);
+}
+.files-path { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; min-width: 0; margin-left: 4px; }
+.crumb {
+  background: none; border: none; cursor: pointer; padding: 2px 3px;
+  color: var(--muted); font-family: var(--mono); font-size: 11.5px;
+}
+.crumb:hover { color: var(--accent); }
+.crumb-sep { color: var(--faint); font-family: var(--mono); font-size: 11.5px; }
+.files-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.btn-ghost {
+  padding: 8px 12px; border-radius: var(--r); cursor: pointer;
+  background: var(--surface-2); border: 1px solid var(--border-strong);
+  color: var(--muted); font-size: 12.5px;
+}
+.btn-ghost:hover { color: var(--text); border-color: var(--accent); }
+.files-progress {
+  font-family: var(--mono); font-size: 11.5px; color: var(--accent);
+  padding: 6px 2px 8px;
+}
+.files-list { display: flex; flex-direction: column; }
+.file-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 2px; border-bottom: 1px solid var(--border);
+}
+.file-row:last-child { border-bottom: none; }
+.file-icon { flex: none; font-size: 14px; width: 18px; text-align: center; }
+.file-name {
+  flex: 1; min-width: 0; text-align: left; background: none; border: none; cursor: pointer;
+  color: var(--text); font-size: 12.5px; padding: 2px 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.file-name:hover { color: var(--accent); }
+.file-meta { flex: none; color: var(--faint); font-family: var(--mono); font-size: 10.5px; }
+.file-actions { flex: none; display: flex; gap: 4px; }
+.file-actions .icon-btn { min-width: 30px; height: 28px; font-size: 12px; }
+.icon-btn.danger:hover { color: var(--red); border-color: rgba(248, 81, 73, 0.6); }
+
+.preview-box {
+  width: 100%; max-width: 900px; background: var(--surface);
+  border: 1px solid var(--border-strong); border-radius: 12px; padding: 12px 14px 16px;
+}
+.preview-box header { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.preview-box header span { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview-box header .icon-btn { margin-left: auto; }
+.preview-body { display: flex; justify-content: center; }
+.preview-body img { max-width: 100%; max-height: 72dvh; border-radius: var(--r); }
+
+@media (max-width: 860px) {
+  .files-sheet { padding: 14px 12px 18px; }
+  /* Три кнопки в ряд на 375 px: текст в одну строку, иначе «Снять фото» ломается на две. */
+  .files-actions { gap: 6px; }
+  .files-actions .btn-primary, .files-actions .btn-ghost {
+    flex: 1 1 0; min-width: 0; padding: 9px 6px; font-size: 11.5px; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  .file-meta { display: none; }
+  .file-actions .icon-btn { min-width: 32px; height: 30px; }
+  .preview-body img { max-height: 64dvh; }
+}

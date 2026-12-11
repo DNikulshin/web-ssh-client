@@ -2,16 +2,22 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   FRAME_CONTROL as TS_CONTROL,
+  FRAME_FILE as TS_FILE,
   FRAME_IN as TS_IN,
   FRAME_OUT as TS_OUT,
   FrameDecoder as TsDecoder,
+  decodeFileFrame as tsDecodeFile,
+  encodeFileFrame as tsEncodeFile,
   encodeFrame as tsEncode,
 } from '../src/proto/frames.ts';
 import {
   FRAME_CONTROL as JS_CONTROL,
+  FRAME_FILE as JS_FILE,
   FRAME_IN as JS_IN,
   FRAME_OUT as JS_OUT,
   FrameDecoder as JsDecoder,
+  decodeFileFrame as jsDecodeFile,
+  encodeFileFrame as jsEncodeFile,
   encodeFrame as jsEncode,
 } from '../public/js/frames.js';
 
@@ -25,6 +31,7 @@ test('константы кадров совпадают в серверной �
   assert.equal(JS_CONTROL, TS_CONTROL);
   assert.equal(JS_OUT, TS_OUT);
   assert.equal(JS_IN, TS_IN);
+  assert.equal(JS_FILE, TS_FILE);
 });
 
 test('серверный энкодер и браузерный дают одинаковые байты', () => {
@@ -57,4 +64,25 @@ test('браузерный декодер собирает кадр из дву�
   const rest = decoder.push(new Uint8Array(frame.subarray(cut)));
   assert.equal(rest.length, 1);
   assert.equal(Buffer.from(rest[0]!.payload).toString('utf8'), 'половина-кадра');
+});
+
+test('файловый кадр: номер запроса и байты совпадают в обеих реализациях', () => {
+  // Байты файла не проходят через base64, поэтому рассинхрон заголовка выглядел бы
+  // не как ошибка протокола, а как «картинка загрузилась битой» — проверяем побайтно.
+  const data = Buffer.from([0xff, 0x00, 0x10, 0x42]);
+  const fromTs = tsEncodeFile(7, data);
+  const fromJs = Buffer.from(jsEncodeFile(7, new Uint8Array(data)));
+  assert.deepEqual(fromJs, fromTs);
+
+  const jsFrames = new JsDecoder().push(new Uint8Array(fromTs));
+  assert.equal(jsFrames.length, 1);
+  assert.equal(jsFrames[0]!.type, JS_FILE);
+  const inBrowser = jsDecodeFile(jsFrames[0]!);
+  assert.equal(inBrowser.id, 7);
+  assert.deepEqual(Buffer.from(inBrowser.data), data);
+
+  const tsFrames = new TsDecoder().push(Buffer.from(jsEncodeFile(9, new Uint8Array(data))));
+  const onServer = tsDecodeFile(tsFrames[0]!);
+  assert.equal(onServer.id, 9);
+  assert.deepEqual(onServer.data, data);
 });

@@ -41,6 +41,7 @@
     </div>
     <span class="chip"><i class="dot" id="conn-dot"></i><span id="conn-text">—</span></span>
     <div class="right">
+      <button id="btn-files" class="icon-btn" title="Файлы на сервере (SFTP)">📁</button>
       <button id="btn-settings" class="icon-btn" title="Хосты и креды">⚙</button>
       <button id="btn-logout" class="icon-btn" title="Выйти">⏻</button>
     </div>
@@ -169,6 +170,48 @@
 </div>
 
 <div id="toasts"></div>
+
+<!-- ── Файлы: SFTP через уже открытую сессию ────────────────────────────── -->
+<div id="files" class="overlay hidden">
+  <div class="sheet files-sheet">
+    <header>
+      <h2>Файлы <span class="files-host" id="files-host"></span></h2>
+      <button id="btn-close-files" class="icon-btn sheet-close" title="Закрыть">✕</button>
+    </header>
+
+    <div class="files-bar">
+      <button id="files-up" class="icon-btn" title="На уровень выше">↑</button>
+      <button id="files-refresh" class="icon-btn" title="Обновить">⟳</button>
+      <button id="files-mkdir" class="icon-btn" title="Создать папку">＋</button>
+      <nav class="files-path" id="files-path"></nav>
+    </div>
+
+    <!-- Три входа намеренно разделены: на телефоне capture открывает камеру сразу,
+         а accept=image/* без capture — галерею. Один общий input так не умеет. -->
+    <div class="files-actions">
+      <button id="files-camera" class="btn-primary">📷 Снять фото</button>
+      <button id="files-gallery" class="btn-ghost">🖼 Из галереи</button>
+      <button id="files-any" class="btn-ghost">📎 Любой файл</button>
+    </div>
+    <input id="input-camera" type="file" accept="image/*" capture="environment" hidden />
+    <input id="input-gallery" type="file" accept="image/*" multiple hidden />
+    <input id="input-any" type="file" multiple hidden />
+
+    <div class="files-progress hidden" id="files-progress"></div>
+    <div class="files-list" id="files-list"></div>
+  </div>
+</div>
+
+<div id="preview" class="overlay hidden">
+  <div class="preview-box">
+    <header>
+      <span id="preview-name">—</span>
+      <button id="btn-close-preview" class="icon-btn" title="Закрыть">✕</button>
+    </header>
+    <div class="preview-body" id="preview-body"></div>
+  </div>
+</div>
+
 <script type="module" src="/js/app.js"></script>
 </body>
 </html>

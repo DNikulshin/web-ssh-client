@@ -7,7 +7,7 @@ import { resolve } from 'node:path';
 import { config } from '../config.ts';
 import { allRows, getRow, newId, now, type Db } from '../db/index.ts';
 import { createVault, type Vault } from '../vault.ts';
-import { FrameDecoder, encodeControl, encodeFrame, FRAME_CONTROL, FRAME_IN, FRAME_OUT } from '../proto/frames.ts';
+import { FrameDecoder, encodeControl, encodeFrame, FRAME_CONTROL, FRAME_FILE, FRAME_IN, FRAME_OUT } from '../proto/frames.ts';
 import {
   HttpError,
   checkLogin,
@@ -465,7 +465,7 @@ export async function buildServer(deps: ServerDeps) {
       const buf = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
       if (buf.length < 5) return;
       const type = buf.readUInt8(4);
-      if (type !== FRAME_IN && type !== FRAME_CONTROL && type !== FRAME_OUT) return;
+      if (type !== FRAME_IN && type !== FRAME_CONTROL && type !== FRAME_OUT && type !== FRAME_FILE) return;
       if (type === FRAME_OUT) return; // клиент не имеет права инжектить вывод
       if (!worker.destroyed) worker.write(buf);
     });

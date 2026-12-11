@@ -1,6 +1,18 @@
 import { Terminal } from '/vendor/xterm/lib/xterm.mjs';
 import { FitAddon } from '/vendor/addon-fit/lib/addon-fit.mjs';
-import { FRAME_CONTROL, FRAME_IN, FRAME_OUT, FrameDecoder, decodeControl, encodeControl, encodeFrame } from './frames.js';
+import {
+  FRAME_CONTROL,
+  FRAME_FILE,
+  FRAME_IN,
+  FRAME_OUT,
+  FILE_CHUNK,
+  FrameDecoder,
+  decodeControl,
+  decodeFileFrame,
+  encodeControl,
+  encodeFileFrame,
+  encodeFrame,
+} from './frames.js';
 import { api } from './api.js';
 
 /**
@@ -637,6 +649,505 @@ async function createSessionFor(host) {
   }
 }
 
+// ── Файлы: SFTP через воркер сессии ─────────────────────────────────────────────────
+// Второго SSH-соединения нет: канал файлов идёт через тот же воркер, что держит терминал.
+// Поэтому загрузка фото с телефона не требует ни повторного пароля, ни отдельного хоста,
+// а перезапуск веб-слоя её не рвёт.
+//
+// Протокол — кадры FRAME_FILE с номером запроса: на каждый кусок клиент ждёт fs.ack.
+// Это и есть бэкпрешер: без него телефон залил бы в память воркера весь файл целиком,
+// а «загрузка идёт» висела бы над уже принятыми байтами.
+
+const files = {
+  sessionId: null,
+  ws: null,
+  path: null,
+  entries: [],
+  nextId: 1,
+  /** @type {Map<number, {onFile?: (data: Uint8Array) => void, resolve: (v: any) => void, reject: (e: Error) => void}>} */
+  pending: new Map(),
+  upload: null,
+  previewUrl: null,
+};
+
+const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|avif|svg)$/i;
+const MAX_PREVIEW_BYTES = 64 * 1024 * 1024;
+
+function joinRemote(dir, name) {
+  return `${(dir || '/').replace(/\/+$/, '')}/${name}`;
+}
+
+function formatBytes(n) {
+  if (!Number.isFinite(n) || n < 0) return '—';
+  const units = ['Б', 'КиБ', 'МиБ', 'ГиБ'];
+  let value = n;
+  let i = 0;
+  while (value >= 1024 && i < units.length - 1) {
+    value /= 1024;
+    i += 1;
+  }
+  return `${i > 0 && value < 10 ? value.toFixed(1) : Math.round(value)} ${units[i]}`;
+}
+
+function formatDate(ms) {
+  if (!ms) return '';
+  const d = new Date(ms);
+  return `${d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })} ${d.toLocaleTimeString('ru-RU', {
+    hour: '2-digit',
+    minute: '2-digit',
+  })}`;
+}
+
+function filesSocket() {
+  if (files.ws && files.ws.readyState === WebSocket.OPEN) return Promise.resolve(files.ws);
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const ws = new WebSocket(
+    `${proto}://${location.host}/ws/session/${encodeURIComponent(files.sessionId)}?role=files`,
+  );
+  ws.binaryType = 'arraybuffer';
+  files.ws = ws;
+  const decoder = new FrameDecoder();
+
+  const opened = new Promise((resolve, reject) => {
+    ws.addEventListener('open', () => resolve(ws), { once: true });
+    ws.addEventListener('error', () => reject(new Error('канал файлов не открылся')), { once: true });
+  });
+
+  ws.addEventListener('message', (event) => {
+    let frames;
+    try {
+      frames = decoder.push(new Uint8Array(event.data));
+    } catch (err) {
+      toast(`файловый канал: ${err.message}`, 'error');
+      ws.close();
+      return;
+    }
+    for (const frame of frames) {
+      if (frame.type === FRAME_FILE) {
+        const { id, data } = decodeFileFrame(frame);
+        files.pending.get(id)?.onFile?.(data);
+      } else if (frame.type === FRAME_CONTROL) {
+        filesControl(decodeControl(frame));
+      }
+    }
+  });
+
+  ws.addEventListener('close', () => {
+    files.ws = null;
+    for (const req of files.pending.values()) req.reject(new Error('канал файлов закрыт'));
+    files.pending.clear();
+  });
+
+  return opened;
+}
+
+function filesControl(msg) {
+  const up = files.upload;
+  if (up && msg.id === up.id) {
+    if (msg.t === 'fs.ack') {
+      up.acked = msg.received;
+      if (up.target !== null && up.acked >= up.target) {
+        const done = up.resolveAck;
+        up.target = null;
+        up.resolveAck = null;
+        done?.();
+      }
+      return;
+    }
+    if (msg.t === 'fs.ok') return up.openResolve?.();
+    if (msg.t === 'fs.done') return up.doneResolve?.(msg);
+    if (msg.t === 'fs.error') {
+      const err = new Error(msg.message);
+      up.openReject?.(err);
+      up.doneReject?.(err);
+      return;
+    }
+  }
+
+  const req = files.pending.get(msg.id);
+  if (!req) return;
+  if (msg.t === 'fs.error') req.reject(new Error(msg.message));
+  else if (msg.t === 'fs.entries' || msg.t === 'fs.ok' || msg.t === 'fs.done') req.resolve(msg);
+}
+
+function filesCall(msg, onFile) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      files.pending.delete(msg.id);
+      reject(new Error('таймаут: сервер не ответил'));
+    }, 20000);
+    files.pending.set(msg.id, {
+      onFile,
+      resolve: (v) => {
+        clearTimeout(timer);
+        files.pending.delete(msg.id);
+        resolve(v);
+      },
+      reject: (e) => {
+        clearTimeout(timer);
+        files.pending.delete(msg.id);
+        reject(e);
+      },
+    });
+    files.ws.send(encodeControl(msg));
+  });
+}
+
+async function openFiles() {
+  const s = state.active ? sessionById(state.active) : null;
+  if (!s) {
+    toast('Сначала открой консоль: файлы ходят через её SSH-соединение', 'error');
+    return;
+  }
+  if (files.sessionId !== s.id) files.path = null;
+  files.sessionId = s.id;
+  $('#files-host').textContent = s.hostLabel || s.title;
+  $('#files').classList.remove('hidden');
+  $('#files-list').replaceChildren(emptyNote('Загружаю список…'));
+  try {
+    await filesSocket();
+    await filesList(files.path ?? '.');
+  } catch (err) {
+    toast(`Файлы: ${err.message}`, 'error');
+  }
+}
+
+function closeFiles() {
+  $('#files').classList.add('hidden');
+  if (files.ws) {
+    try {
+      files.ws.close();
+    } catch {
+      /* уже закрыт */
+    }
+    files.ws = null;
+  }
+  files.sessionId = null;
+  files.upload = null;
+  files.pending.clear();
+}
+
+async function filesList(path) {
+  await filesSocket();
+  const res = await filesCall({ t: 'fs.list', id: files.nextId++, path: path ?? '.' });
+  files.path = res.path;
+  files.entries = res.entries;
+  renderFiles();
+}
+
+function renderFiles() {
+  const pathBox = $('#files-path');
+  pathBox.replaceChildren();
+  const parts = (files.path || '/').split('/').filter(Boolean);
+  // Корень — символом, а не «/»: иначе с разделителем получается «/ / home / dev».
+  const crumbs = [{ label: '⌂', path: '/' }];
+  let acc = '';
+  for (const part of parts) {
+    acc += `/${part}`;
+    crumbs.push({ label: part, path: acc });
+  }
+  crumbs.forEach((crumb, index) => {
+    if (index > 0) {
+      const sep = document.createElement('span');
+      sep.className = 'crumb-sep';
+      sep.textContent = '/';
+      pathBox.append(sep);
+    }
+    const btn = document.createElement('button');
+    btn.className = 'crumb';
+    btn.textContent = crumb.label;
+    btn.title = crumb.path;
+    btn.addEventListener('click', () => filesList(crumb.path).catch((e) => toast(e.message, 'error')));
+    pathBox.append(btn);
+  });
+
+  const box = $('#files-list');
+  box.replaceChildren();
+  if (files.entries.length === 0) {
+    box.append(emptyNote('Пусто. Можно загрузить файл или снять фото.'));
+    return;
+  }
+
+  for (const entry of files.entries) {
+    const full = joinRemote(files.path || '/', entry.name);
+    const row = document.createElement('div');
+    row.className = 'file-row';
+
+    const icon = document.createElement('span');
+    icon.className = 'file-icon';
+    icon.textContent = entry.dir ? '📁' : IMAGE_RE.test(entry.name) ? '🖼' : '📄';
+    row.append(icon);
+
+    const name = document.createElement('button');
+    name.className = 'file-name';
+    name.textContent = entry.name;
+    name.title = full;
+    name.addEventListener('click', () => {
+      if (entry.dir) filesList(full).catch((e) => toast(e.message, 'error'));
+      else if (IMAGE_RE.test(entry.name)) previewImage(full, entry.name).catch((e) => toast(e.message, 'error'));
+      else downloadFile(full, entry.name).catch((e) => toast(e.message, 'error'));
+    });
+    row.append(name);
+
+    const meta = document.createElement('span');
+    meta.className = 'file-meta';
+    meta.textContent = entry.dir ? '' : `${formatBytes(entry.size)} · ${formatDate(entry.mtime)}`;
+    row.append(meta);
+
+    const actions = document.createElement('div');
+    actions.className = 'file-actions';
+
+    if (!entry.dir && IMAGE_RE.test(entry.name)) {
+      const eye = document.createElement('button');
+      eye.className = 'icon-btn';
+      eye.title = 'Посмотреть';
+      eye.textContent = '👁';
+      eye.addEventListener('click', (event) => {
+        event.stopPropagation();
+        previewImage(full, entry.name).catch((e) => toast(e.message, 'error'));
+      });
+      actions.append(eye);
+    }
+
+    if (!entry.dir) {
+      const dl = document.createElement('button');
+      dl.className = 'icon-btn';
+      dl.title = 'Скачать на устройство';
+      dl.textContent = '⤓';
+      dl.addEventListener('click', (event) => {
+        event.stopPropagation();
+        downloadFile(full, entry.name).catch((e) => toast(e.message, 'error'));
+      });
+      actions.append(dl);
+    }
+
+    const ren = document.createElement('button');
+    ren.className = 'icon-btn';
+    ren.title = 'Переименовать';
+    ren.textContent = '✎';
+    ren.addEventListener('click', async (event) => {
+      event.stopPropagation();
+      const next = prompt(`Новое имя для «${entry.name}»`, entry.name);
+      if (!next || next === entry.name) return;
+      if (next.includes('/')) {
+        toast('Имя не должно содержать «/»', 'error');
+        return;
+      }
+      try {
+        await filesCall({ t: 'fs.rename', id: files.nextId++, from: full, to: joinRemote(files.path, next) });
+        await filesList(files.path);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+    actions.append(ren);
+
+    const del = document.createElement('button');
+    del.className = 'icon-btn danger';
+    del.title = 'Удалить';
+    del.textContent = '✕';
+    del.addEventListener('click', async (event) => {
+      event.stopPropagation();
+      const extra = entry.dir ? ' Каталог удаляется, только если пуст.' : '';
+      if (!confirm(`Удалить «${entry.name}»?${extra}`)) return;
+      try {
+        await filesCall({ t: 'fs.delete', id: files.nextId++, path: full });
+        await filesList(files.path);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+    actions.append(del);
+    row.append(actions);
+    box.append(row);
+  }
+}
+
+function filesUp() {
+  if (!files.path) return;
+  const parent = files.path.replace(/\/[^/]+$/, '') || '/';
+  filesList(parent).catch((e) => toast(e.message, 'error'));
+}
+
+async function filesMkdir() {
+  const name = prompt('Имя новой папки');
+  if (!name) return;
+  if (name.includes('/')) {
+    toast('Имя не должно содержать «/»', 'error');
+    return;
+  }
+  try {
+    await filesCall({ t: 'fs.mkdir', id: files.nextId++, path: joinRemote(files.path, name) });
+    await filesList(files.path);
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+async function fetchRemote(path) {
+  await filesSocket();
+  const id = files.nextId++;
+  const parts = [];
+  let total = 0;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      files.pending.delete(id);
+      reject(new Error('таймаут: сервер не ответил'));
+    }, 60000);
+    const fail = (err) => {
+      clearTimeout(timer);
+      files.pending.delete(id);
+      reject(err);
+    };
+    files.pending.set(id, {
+      onFile: (data) => {
+        total += data.length;
+        if (total > MAX_PREVIEW_BYTES) {
+          fail(new Error('файл больше 64 МиБ — скачивай кнопкой ⤓'));
+          return;
+        }
+        parts.push(data);
+      },
+      resolve: () => {
+        clearTimeout(timer);
+        files.pending.delete(id);
+        resolve(new Blob(parts));
+      },
+      reject: fail,
+    });
+    files.ws.send(encodeControl({ t: 'fs.download', id, path }));
+  });
+}
+
+function saveBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+async function downloadFile(path, name) {
+  const blob = await fetchRemote(path);
+  saveBlob(blob, name);
+  toast(`Скачивается: ${name}`);
+}
+
+async function previewImage(path, name) {
+  toast(`Открываю «${name}»…`);
+  const blob = await fetchRemote(path);
+  if (files.previewUrl) URL.revokeObjectURL(files.previewUrl);
+  files.previewUrl = URL.createObjectURL(blob);
+  $('#preview-name').textContent = name;
+  const body = $('#preview-body');
+  body.replaceChildren();
+  const img = document.createElement('img');
+  img.src = files.previewUrl;
+  img.alt = name;
+  body.append(img);
+  $('#preview').classList.remove('hidden');
+}
+
+function closePreview() {
+  $('#preview').classList.add('hidden');
+  $('#preview-body').replaceChildren();
+  if (files.previewUrl) {
+    URL.revokeObjectURL(files.previewUrl);
+    files.previewUrl = null;
+  }
+}
+
+function showProgress(text) {
+  const el = $('#files-progress');
+  el.textContent = text;
+  el.classList.remove('hidden');
+}
+
+function hideProgress() {
+  const el = $('#files-progress');
+  el.textContent = '';
+  el.classList.add('hidden');
+}
+
+async function uploadFiles(list) {
+  const items = Array.from(list || []);
+  if (items.length === 0) return;
+  if (!files.ws || !files.path) {
+    toast('Сначала открой папку назначения', 'error');
+    return;
+  }
+  let done = 0;
+  for (const file of items) {
+    // Перезапись не молчаливая: камера часто выдаёт одинаковые имена, и молча затереть
+    // прошлое фото — неприятный сюрприз, который замечают уже на другом конце провода.
+    const exists = files.entries.some((e) => !e.dir && e.name === file.name);
+    if (exists && !confirm(`«${file.name}» уже есть в этой папке. Перезаписать?`)) continue;
+    try {
+      await uploadOne(file);
+      done += 1;
+    } catch (err) {
+      toast(`«${file.name}»: ${err.message}`, 'error');
+      files.upload = null;
+    }
+  }
+  hideProgress();
+  const target = files.path;
+  await filesList(target).catch(() => {});
+  if (done > 0) toast(`Загружено: ${done} → ${target}`);
+}
+
+async function uploadOne(file) {
+  const id = files.nextId++;
+  const path = joinRemote(files.path, file.name);
+  const up = {
+    id,
+    name: file.name,
+    size: file.size,
+    acked: 0,
+    target: null,
+    resolveAck: null,
+    openResolve: null,
+    openReject: null,
+    doneResolve: null,
+    doneReject: null,
+  };
+  files.upload = up;
+
+  const opened = new Promise((resolve, reject) => {
+    up.openResolve = resolve;
+    up.openReject = reject;
+  });
+  const finished = new Promise((resolve, reject) => {
+    up.doneResolve = resolve;
+    up.doneReject = reject;
+  });
+
+  files.ws.send(encodeControl({ t: 'fs.upload', id, path, size: file.size }));
+  await opened;
+  showProgress(`0 % · ${file.name}`);
+
+  let sent = 0;
+  for (let off = 0; off < file.size; off += FILE_CHUNK) {
+    const bytes = new Uint8Array(await file.slice(off, off + FILE_CHUNK).arrayBuffer());
+    if (bytes.length === 0) break;
+    sent += bytes.length;
+    const ack = new Promise((resolve) => {
+      up.target = sent;
+      up.resolveAck = resolve;
+    });
+    files.ws.send(encodeFileFrame(id, bytes));
+    await ack;
+    const percent = Math.min(100, Math.round((sent / Math.max(1, file.size)) * 100));
+    showProgress(`${percent} % · ${file.name}`);
+  }
+
+  files.ws.send(encodeControl({ t: 'fs.uploadEnd', id }));
+  await finished;
+}
+
 // ── Настройки: хосты и креды ────────────────────────────────────────────────────────
 
 function openSettings() {
@@ -769,6 +1280,28 @@ function bindStaticHandlers() {
   $('#form-host').addEventListener('submit', submitHost);
   $('#form-credential').addEventListener('submit', submitCredential);
 
+  $('#btn-files').addEventListener('click', openFiles);
+  $('#btn-close-files').addEventListener('click', closeFiles);
+  $('#btn-close-preview').addEventListener('click', closePreview);
+  $('#files-up').addEventListener('click', filesUp);
+  $('#files-refresh').addEventListener('click', () => filesList(files.path).catch((e) => toast(e.message, 'error')));
+  $('#files-mkdir').addEventListener('click', filesMkdir);
+  // Три разных input: capture открывает камеру, accept=image/* без capture — галерею,
+  // без accept — любой файл. Один элемент так себя не ведёт ни на iOS, ни на Android.
+  $('#files-camera').addEventListener('click', () => $('#input-camera').click());
+  $('#files-gallery').addEventListener('click', () => $('#input-gallery').click());
+  $('#files-any').addEventListener('click', () => $('#input-any').click());
+  for (const selector of ['#input-camera', '#input-gallery', '#input-any']) {
+    const input = $(selector);
+    input.addEventListener('change', () => {
+      // Снимок FileList до сброса value: список живой, и `input.value = ''` его опустошает.
+      // Без копии загрузка молча ничего не делает.
+      const picked = Array.from(input.files || []);
+      input.value = '';
+      uploadFiles(picked).catch((e) => toast(e.message, 'error'));
+    });
+  }
+
   const rail = $('#rail');
   const scrim = $('#scrim');
   const toggleRail = () => {
@@ -809,7 +1342,10 @@ function bindStaticHandlers() {
   });
 
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !$('#settings').classList.contains('hidden')) closeSettings();
+    if (event.key !== 'Escape') return;
+    if (!$('#preview').classList.contains('hidden')) return closePreview();
+    if (!$('#files').classList.contains('hidden')) return closeFiles();
+    if (!$('#settings').classList.contains('hidden')) closeSettings();
   });
 }
 
