@@ -26,9 +26,12 @@ YAML запирает все сервисы сразу. Сниппеты `authel
 
 Проверено на этой машине:
 
-- **Установка выполнена 24.11.2026** и работает: `web-ssh.service` active, `/opt/web-ssh`,
-  `/var/lib/web-ssh`, `/etc/web-ssh` на месте, `curl -sS http://127.0.0.1:3030/api/health` →
-  `{"status":"ok"}`, `https://ssh.dnikulshin.ru:8443/` → 302 на портал Authelia.
+- **Установка 24.11.2026** и её обновление **12.12.2026 (релиз `29f6fa0`)** прошли этим скриптом:
+  `web-ssh.service` active, `/opt/web-ssh`, `/var/lib/web-ssh`, `/etc/web-ssh` на месте,
+  `curl -sS http://127.0.0.1:3030/api/health` → `{"status":"ok"}`,
+  `https://ssh.dnikulshin.ru:8443/` → 302 на портал Authelia. После обновления 12.12
+  в отданном `index.html` есть «Файлы», в `dist/hub/worker.js` — SFTP, а сессия, жившая в
+  воркере до установки, пережила рестарт сервиса (`detached`, сокет жив).
 - `pnpm build` → `dist/`; релизный архив собирается и распаковывается как самостоятельный:
   сервис стартует из `dist/index.js` без `src/`, отдаёт `/`, `/vendor/xterm/**`, `/api/health`
   (права `web-ssh.db`, `master.key` — `0600`).
