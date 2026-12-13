@@ -18,8 +18,9 @@
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
   --r: 8px;
-  --rail-w: 232px;
+  --rail-w: 236px;
   --topbar-h: 44px;
+  --status-h: 26px;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -68,38 +69,62 @@ button { font-family: inherit; }
 .app {
   display: grid;
   grid-template-columns: var(--rail-w) 1fr;
-  grid-template-rows: var(--topbar-h) 1fr 26px;
+  grid-template-rows: var(--topbar-h) 1fr var(--status-h);
   grid-template-areas:
-    "top top"
+    "brand topbar"
     "rail main"
     "rail status";
   height: 100dvh;
 }
 
+/* Бренд занимает угол над рельсом: он не часть топбара и не должен уезжать вместе
+   с вкладками при горизонтальной прокрутке. */
+.brand {
+  grid-area: brand;
+  display: flex; align-items: center; gap: 9px;
+  padding: 0 14px;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  font-weight: 650; font-size: 13px;
+}
+.brand svg { width: 17px; height: 17px; color: var(--accent); }
+.brand .ver { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--faint); font-weight: 400; }
+
 .topbar {
-  grid-area: top;
+  grid-area: topbar;
   display: flex; align-items: center; gap: 10px;
-  padding: 0 10px;
+  padding: 0 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
-.brand { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 13px; }
-.brand svg { width: 16px; height: 16px; color: var(--accent); }
-.crumb { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.crumb { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crumb b { color: var(--text); font-weight: 550; }
 .chip {
-  display: inline-flex; align-items: center; gap: 6px;
-  font-size: 11px; padding: 3px 9px; border-radius: 999px;
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 11px; padding: 3px 8px; border-radius: 999px;
   background: var(--surface-2); border: 1px solid var(--border-strong); color: var(--muted);
 }
+/* Цвет чипа = состояние сессии: тот же язык, что у точек в рельсе и вкладках. */
+.chip.alive { color: var(--green); border-color: rgba(63, 185, 80, 0.35); background: rgba(63, 185, 80, 0.08); }
+.chip.detached { color: var(--amber); border-color: rgba(210, 153, 34, 0.35); background: rgba(210, 153, 34, 0.08); }
+.chip.lost { color: var(--red); border-color: rgba(248, 81, 73, 0.35); background: rgba(248, 81, 73, 0.08); }
 .topbar .right { margin-left: auto; display: flex; gap: 6px; align-items: center; }
 .icon-btn {
-  min-width: 30px; height: 28px; padding: 0 8px;
+  width: 28px; height: 26px; padding: 0;
   border-radius: 6px; border: 1px solid var(--border-strong);
   background: var(--surface-2); color: var(--muted); cursor: pointer;
-  display: inline-flex; align-items: center; justify-content: center; font-size: 13px;
+  display: inline-flex; align-items: center; justify-content: center; font-size: 12px;
 }
 .icon-btn:hover { color: var(--text); border-color: var(--accent); }
+/* Значок «файлы» — эмодзи: в остальном интерфейсе цветных пиктограмм нет, поэтому
+   обесцвечиваем, чтобы он читался как символ, а не как картинка. */
+.topbar .icon-btn { filter: grayscale(1); }
 .only-mobile { display: none !important; }
+
+/* Затемнение под мобильным drawer'ом: на десктопе его нет вовсе, иначе он занимал бы
+   ячейку сетки (появлялась лишняя строка нулевой высоты). */
+.scrim { display: none; }
 
 /* Статусные точки */
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
@@ -115,7 +140,7 @@ button { font-family: inherit; }
   border-right: 1px solid var(--border);
   display: flex; flex-direction: column; min-height: 0;
 }
-.rail-scroll { overflow-y: auto; padding: 10px 8px 12px; display: flex; flex-direction: column; gap: 16px; }
+.rail-scroll { overflow-y: auto; padding: 10px 8px 14px; display: flex; flex-direction: column; gap: 18px; }
 .rail h2 {
   font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase;
   color: var(--faint); font-weight: 650; padding: 0 6px 6px;
@@ -132,13 +157,13 @@ button { font-family: inherit; }
 .rail-meta { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--faint); }
 .rail-kill {
   margin-left: auto; background: none; border: none; color: transparent;
-  cursor: pointer; font-size: 12px; padding: 0 2px;
+  cursor: pointer; font-size: 12px; line-height: 1; padding: 0 2px;
 }
 .rail-item:hover .rail-kill { color: var(--faint); }
 .rail-kill:hover { color: var(--red); }
 .rail-empty { color: var(--faint); font-size: 11.5px; line-height: 1.5; padding: 2px 8px 4px; }
 .rail-new {
-  margin: 0 8px 10px; padding: 8px; border-radius: 7px;
+  margin: 0 8px 12px; padding: 8px; border-radius: 7px;
   border: 1px dashed var(--border-strong); background: transparent;
   color: var(--muted); font-size: 12px; cursor: pointer;
 }
@@ -164,21 +189,21 @@ button { font-family: inherit; }
 }
 .tab:hover { background: var(--surface-2); color: var(--text); }
 .tab.active { background: var(--bg); color: var(--text); border-color: var(--border-strong); box-shadow: inset 0 2px 0 var(--accent); }
-.tab .close { color: var(--faint); font-size: 12px; }
+.tab .close { color: var(--faint); font-size: 13px; }
 .tab.active .close:hover { color: var(--red); }
-.tab.add { border: none; background: none; color: var(--faint); font-size: 15px; padding: 6px 9px; cursor: pointer; }
+.tab.add { border: none; background: none; color: var(--faint); font-size: 15px; padding: 6px 10px; cursor: pointer; }
 .tab.add:hover { color: var(--accent); }
 
 .terminals { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .term-pane {
-  position: absolute; inset: 0; padding: 10px 12px 14px;
+  position: absolute; inset: 0; padding: 12px 14px 18px;
   display: none;
 }
 .term-pane.visible { display: block; }
 .term-pane .xterm { height: 100%; }
 
 .keybar {
-  display: flex; gap: 6px; padding: 6px 8px;
+  display: flex; gap: 6px; padding: 6px 10px;
   border-top: 1px solid var(--border); background: var(--surface-2);
   overflow-x: auto; scrollbar-width: none;
 }
@@ -193,14 +218,17 @@ button { font-family: inherit; }
 
 .statusbar {
   grid-area: status;
-  display: flex; align-items: center; gap: 12px;
-  padding: 0 10px; background: var(--surface); border-top: 1px solid var(--border);
+  display: flex; align-items: center; gap: 14px;
+  padding: 0 12px; background: var(--surface); border-top: 1px solid var(--border);
   font-family: var(--mono); font-size: 10.5px; color: var(--faint);
   overflow: hidden; white-space: nowrap;
 }
 .statusbar .sep { width: 1px; height: 12px; background: var(--border-strong); flex: none; }
 .statusbar .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.statusbar .dot.alive + span, #conn-text { color: inherit; }
+.statusbar .ok { color: var(--green); }
+.statusbar .warn { color: var(--amber); }
+.statusbar .err { color: var(--red); }
+.statusbar .right { margin-left: auto; display: flex; gap: 12px; }
 
 /* ── Настройки ──────────────────────────────────────────────────────────── */
 .overlay {
@@ -271,36 +299,55 @@ button { font-family: inherit; }
    Терминал — единственный главный экран; навигация уезжает в drawer, над клавиатурой
    появляется панель клавиш, которых нет на мобильной раскладке. */
 @media (max-width: 860px) {
+  /* Мобильный кадр макета: топбар 48, статус-бар 40, бренд-ячейки нет — вместо неё
+     в топбаре имя активной сессии. Высоты вынесены в переменные: от них считаются
+     границы drawer'а, и разъехаться они не должны. --keybar-h — 6+34+6 плюс рамка;
+     меняешь кнопку панели клавиш — правь и здесь. */
+  :root { --mob-top: 48px; --mob-status: 40px; --keybar-h: 47px; }
   .app {
     grid-template-columns: 1fr;
-    grid-template-rows: calc(var(--topbar-h) + env(safe-area-inset-top)) 1fr 26px;
-    grid-template-areas: "top" "main" "status";
+    grid-template-rows:
+      calc(var(--mob-top) + env(safe-area-inset-top)) 1fr
+      calc(var(--mob-status) + env(safe-area-inset-bottom));
+    grid-template-areas: "topbar" "main" "status";
   }
   .only-mobile { display: inline-flex !important; }
-  .brand span, .topbar .crumb, .topbar .chip { display: none; }
+  .brand { display: none; }
+  /* В чипе на телефоне остаётся только точка: текст статуса дублирует вкладку. */
+  #conn-text { display: none; }
 
+  /* Drawer живёт в области терминала, как в макете: топбар с кнопкой ☰ и панель
+     клавиш остаются доступными, а не прячутся под ним. */
   .rail {
-    position: fixed; top: 0; bottom: 0; left: 0; z-index: 30;
-    width: min(276px, 82vw);
+    position: fixed; left: 0; z-index: 30;
+    top: calc(var(--mob-top) + env(safe-area-inset-top));
+    bottom: calc(var(--mob-status) + var(--keybar-h) + env(safe-area-inset-bottom));
+    width: min(268px, 82vw);
     transform: translateX(-100%);
     transition: transform 0.22s ease;
-    box-shadow: 20px 0 40px rgba(0, 0, 0, 0.5);
-    padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
+    box-shadow: 24px 0 40px rgba(0, 0, 0, 0.5);
   }
   .rail.open { transform: translateX(0); }
   .scrim {
-    position: fixed; inset: 0; z-index: 20;
+    display: block; position: fixed; left: 0; right: 0; z-index: 20;
+    top: calc(var(--mob-top) + env(safe-area-inset-top));
+    bottom: calc(var(--mob-status) + var(--keybar-h) + env(safe-area-inset-bottom));
     background: rgba(0, 0, 0, 0.5);
     opacity: 0; pointer-events: none; transition: opacity 0.22s;
   }
   .scrim.visible { opacity: 1; pointer-events: auto; }
 
-  .topbar { padding-top: env(safe-area-inset-top); }
-  .icon-btn { min-width: 34px; height: 32px; }
-  .tab { padding: 9px 11px; font-size: 12.5px; }
-  .term-pane { padding: 8px 10px 12px; }
-  .statusbar { padding-bottom: env(safe-area-inset-bottom); }
+  .topbar { padding: 0 10px; padding-top: env(safe-area-inset-top); }
+  .icon-btn { width: 34px; height: 32px; }
+  .tab { padding: 8px 11px; font-size: 12.5px; }
+  .term-pane { padding: 10px 12px calc(12px + env(safe-area-inset-bottom)); }
+  /* В статус-баре остаются состояние и размер, счётчик истории уходит вправо. */
+  .statusbar { padding: 0 12px calc(env(safe-area-inset-bottom)); }
+  .statusbar #status-host, .statusbar #status-host + .sep { display: none; }
+  .statusbar .right { display: none; }
+  .statusbar #status-seq { margin-left: auto; }
+  #topbar-crumb b, #topbar-crumb .at { display: none; }
+  .topbar .chip { padding: 2px 7px; }
   .sheet { padding: 16px; }
   .grid-2 { grid-template-columns: 1fr; }
   .overlay { padding: 16px 12px 40px; }
@@ -348,21 +395,23 @@ button { font-family: inherit; }
 }
 #files .icon-btn:focus-visible, #camera .icon-btn:focus-visible,
 #preview .icon-btn:focus-visible, .files-actions button:focus-visible,
-.cam-shutter:focus-visible, .file-name:focus-visible, .crumb:focus-visible,
+.cam-shutter:focus-visible, .file-name:focus-visible, .path-crumb:focus-visible,
 .cam-text-btn:focus-visible {
   outline: 1px solid rgba(146, 172, 226, 0.9); outline-offset: 2px;
 }
 
-/* Путь — строкой вывода: «⌂ / home / dev», текущий каталог светлый. */
+/* Путь — строкой вывода: «⌂ / home / dev», текущий каталог светлый.
+   Класс со своим именем: .crumb принадлежит крошке в топбаре, и правила панели
+   (они ниже в файле) перекрывали её. */
 .files-bar { display: flex; align-items: center; gap: 2px; margin: 10px 0 12px; }
 .files-path { display: flex; align-items: center; flex-wrap: wrap; gap: 1px; min-width: 0; margin-left: 4px; }
-.crumb {
+.path-crumb {
   background: none; border: none; cursor: pointer; padding: 3px 2px;
   color: #7c869c; font-size: 12.5px; font-family: var(--mono);
 }
-.crumb:hover { color: #fff; }
-.crumb:last-of-type { color: #c3cbdb; }
-.crumb-sep { color: #4a5468; font-size: 12.5px; }
+.path-crumb:hover { color: #fff; }
+.path-crumb:last-of-type { color: #c3cbdb; }
+.path-sep { color: #4a5468; font-size: 12.5px; }
 
 /* Способы загрузки — таблица «ключ → значение», как в системном виджете:
    слева смысл, справа шеврон. На 375 px это единственная раскладка, которая

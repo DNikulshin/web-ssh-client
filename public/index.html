@@ -33,13 +33,17 @@
 
 <!-- ── Приложение ───────────────────────────────────────────────────────── -->
 <section id="app" class="screen app hidden">
+  <!-- Бренд — отдельная ячейка сетки над рельсом, а не часть топбара: так он не
+       переезжает вместе с вкладками и совпадает с макетом (v3, brand 236×44). -->
+  <div class="brand">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 9l3 3-3 3M12 15h6"/></svg>
+    <span>Web SSH</span>
+    <span class="ver">v3</span>
+  </div>
   <header class="topbar">
     <button id="btn-rail" class="icon-btn only-mobile" title="Сессии и хосты">☰</button>
-    <div class="brand">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 9l3 3-3 3M12 15h6"/></svg>
-      <span>Web SSH</span>
-    </div>
-    <span class="chip"><i class="dot" id="conn-dot"></i><span id="conn-text">—</span></span>
+    <span class="crumb" id="topbar-crumb">—</span>
+    <span class="chip" id="conn-chip"><i class="dot" id="conn-dot"></i><span id="conn-text">—</span></span>
     <div class="right">
       <button id="btn-files" class="icon-btn" title="Файлы на сервере (SFTP)">📁</button>
       <button id="btn-settings" class="icon-btn" title="Хосты и креды">⚙</button>
@@ -80,14 +84,17 @@
   </main>
 
   <footer class="statusbar">
-    <i class="dot" id="conn-dot-status"></i>
+    <span id="status-conn">● —</span>
+    <span class="sep"></span>
     <span class="grow" id="status-host">—</span>
     <span class="sep"></span>
     <span id="status-size">—</span>
     <span class="sep"></span>
     <span id="status-seq">—</span>
-    <span class="sep"></span>
-    <span id="status-mode">—</span>
+    <span class="right">
+      <span id="status-mode">—</span>
+      <span class="crypto">scrypt·AES-256-GCM</span>
+    </span>
   </footer>
 </section>
 

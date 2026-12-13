@@ -346,25 +346,49 @@ function renderStatus() {
   const s = state.active ? sessionById(state.active) : null;
   const ctx = state.active ? state.contexts.get(state.active) : null;
   const status = ctx?.status || s?.status || 'idle';
+  const host = s ? state.hosts.find((h) => h.id === s.hostId) : null;
 
+  // Топбар: чип окрашен состоянием, крошка — user@хост активной сессии.
+  const chip = $('#conn-chip');
+  chip.className = `chip ${statusClass(status)}`;
   $('#conn-text').textContent = statusLabel(status);
   $('#conn-dot').className = `dot ${statusClass(status)}`;
-  const statusDot = $('#conn-dot-status');
-  if (statusDot) statusDot.className = `dot ${statusClass(status)}`;
-  // Метка хоста уже входит в заголовок («prod #2»), дублировать её в статус-баре незачем.
-  $('#status-host').textContent = s
-    ? s.hostLabel && !s.title.startsWith(s.hostLabel)
-      ? `${s.hostLabel} · ${s.title}`
-      : s.title
-    : '—';
+
+  const crumb = $('#topbar-crumb');
+  crumb.replaceChildren();
+  if (host) {
+    // Отдельные узлы, а не одна строка: на телефоне имя пользователя скрыто, остаётся
+    // только хост — как в мобильном кадре макета.
+    const user = document.createElement('b');
+    user.textContent = host.username;
+    const at = document.createElement('span');
+    at.className = 'at';
+    at.textContent = '@';
+    const label = document.createElement('span');
+    label.textContent = host.label;
+    crumb.append(user, at, label);
+  } else {
+    crumb.textContent = s ? s.title : '—';
+  }
+
+  // Статус-бар: состояние словом, адрес машины, размер pty, точка истории и факты.
+  const conn = $('#status-conn');
+  conn.textContent = `● ${statusLabel(status)}`;
+  conn.className = { alive: 'ok', detached: 'warn', lost: 'err' }[statusClass(status)] || '';
+  $('#status-host').textContent = host ? `${host.host}:${host.port}` : s ? s.title : '—';
   $('#status-size').textContent = ctx ? `${ctx.term.cols}×${ctx.term.rows}` : '—';
   // Не «seq» воркера: клиент знает только, до какого чанка он восстановил историю.
   // Показывать счётчик живого потока здесь было бы враньём — кадры его не несут.
-  $('#status-seq').textContent = ctx ? `hist ${ctx.historySeq}` : '—';
+  $('#status-seq').textContent = ctx ? `history seq ${ctx.historySeq}` : '—';
   $('#status-mode').textContent = ctx?.term ? 'UTF-8' : '—';
 }
 
 // ── Терминалы ───────────────────────────────────────────────────────────────────────
+
+// Телефонный экран — 390 px: 12.5 px по 80 колонкам не влезает, а макет просит 12.
+function termFontSize() {
+  return window.matchMedia('(max-width: 860px)').matches ? 12 : 12.5;
+}
 
 function terminalFor(id) {
   const existing = state.contexts.get(id);
@@ -378,8 +402,9 @@ function terminalFor(id) {
   const term = new Terminal({
     theme: TERM_THEME,
     fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
-    fontSize: 12.5,
-    lineHeight: 1.45,
+    // Метрики из макета: 12.5 px на ноутбуке, 12 px на телефоне, интерлиньяж 1.55.
+    fontSize: termFontSize(),
+    lineHeight: 1.55,
     cursorBlink: true,
     scrollback: 5000,
     convertEol: false,
@@ -850,12 +875,12 @@ function renderFiles() {
   crumbs.forEach((crumb, index) => {
     if (index > 0) {
       const sep = document.createElement('span');
-      sep.className = 'crumb-sep';
+      sep.className = 'path-sep';
       sep.textContent = '/';
       pathBox.append(sep);
     }
     const btn = document.createElement('button');
-    btn.className = 'crumb';
+    btn.className = 'path-crumb';
     btn.textContent = crumb.label;
     btn.title = crumb.path;
     btn.addEventListener('click', () => filesList(crumb.path).catch((e) => toast(e.message, 'error')));
@@ -1601,6 +1626,10 @@ function bindStaticHandlers() {
     const ctx = state.active ? state.contexts.get(state.active) : null;
     if (ctx) {
       try {
+        // Размер шрифта терминала зависит от ширины экрана: при повороте телефона
+        // он меняется вместе с сеткой, иначе строки перестают влезать.
+        const size = termFontSize();
+        if (ctx.term.options.fontSize !== size) ctx.term.options.fontSize = size;
         ctx.fit.fit();
         renderStatus();
       } catch {

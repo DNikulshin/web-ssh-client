@@ -10,13 +10,18 @@ node tools/verify.mjs        # типы + тесты, одна команда
 node tools/verify.mjs 2>&1 | tee artifacts/selftest.log   # для отчёта
 ```
 
-Интерфейс камеры — отдельный прогон в живом браузере (Playwright в зависимостях нет, путь
-передаётся снаружи), сервер при этом поднимается в эхо-режиме:
+Интерфейс в живом браузере — отдельные прогоны (Playwright в зависимостях нет, путь передаётся
+снаружи), сервер при этом поднимается в эхо-режиме:
 
 ```bash
 WEB_SSH_FAKE_SESSIONS=true WEB_SSH_DATA_DIR=/tmp/wss-cam WEB_SSH_PORT=3111 node src/index.ts &
-PLAYWRIGHT_MODULE=<путь к playwright/index.mjs> node tools/check-camera.mjs
+PLAYWRIGHT_MODULE=<путь к playwright/index.mjs> node tools/check-camera.mjs   # камера и сжатие
+PLAYWRIGHT_MODULE=<путь к playwright/index.mjs> node tools/check-mock.mjs     # соответствие макету
 ```
+
+`tools/check-mock.mjs` сверяет оболочку с `public/design/mock.html` (метрики, десктоп и телефон).
+Макет — спецификация: расхождение, которого нет в списке намеренных (шапка скрипта, ADR-013), —
+это регрессия, а не «макет устарел».
 
 Отдельно:
 
