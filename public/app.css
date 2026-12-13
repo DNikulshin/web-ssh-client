@@ -306,51 +306,110 @@ button { font-family: inherit; }
   .overlay { padding: 16px 12px 40px; }
 }
 
-/* ── Файлы (SFTP) ─────────────────────────────────────────────────────────
-   Панель живёт поверх терминала: на телефоне это единственный способ дотянуться
-   до камеры и галереи, не теряя консоль. Список плотный, действия — иконками,
-   потому что горизонтального места на 375 px нет. */
-.files-sheet { max-width: 780px; }
-.files-host { color: var(--faint); font-weight: 400; font-family: var(--mono); font-size: 11.5px; margin-left: 6px; }
-.files-bar {
-  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-  padding: 8px 10px; margin-bottom: 10px;
-  background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: var(--r);
+/* ── Файлы, камера, просмотр ──────────────────────────────────────────────
+   Язык взят у Olauncher и системных экранов MIUI: чистый чёрный холст, скруглённые
+   карточки без рамок, крупный текст обычного начертания, серый вторичный. Цветного
+   акцента нет вообще — в Olauncher цвет это белый и его отсутствие; поэтому активное
+   состояние показывает вес и прозрачность, а не синяя подсветка. Кнопки-иконки здесь
+   без рамки: рамка — это самое заметное, что отличало прежний вид от системного. */
+#files .sheet, #camera .sheet, #preview .preview-box {
+  background: #000; border: none; border-radius: 28px;
+  padding: 22px 22px 26px;
 }
-.files-path { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; min-width: 0; margin-left: 4px; }
+#files .sheet { max-width: 780px; }
+#camera .sheet { max-width: 620px; display: flex; flex-direction: column; }
+
+.sheet-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 4px; }
+.sheet-head > div { min-width: 0; }
+#camera .sheet-head, #preview .sheet-head { align-items: center; margin-bottom: 14px; }
+.sheet-head h2 { font-size: 26px; font-weight: 400; letter-spacing: -0.01em; color: #f0f0f0; }
+.sheet-sub {
+  margin: 5px 0 0; font-size: 15px; line-height: 1.35; color: #8d8d8d;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.sheet-head .icon-btn { margin-left: auto; }
+
+/* Иконки без рамки и фона — как в системном списке, а не как кнопки тулбара. */
+#files .icon-btn, #camera .icon-btn, #preview .icon-btn {
+  border: none; background: none; border-radius: 12px;
+  min-width: 40px; height: 40px; font-size: 19px; color: #9a9a9a; flex: none;
+}
+#files .icon-btn:hover, #camera .icon-btn:hover, #preview .icon-btn:hover {
+  color: #fff; background: rgba(255, 255, 255, 0.07);
+}
+#files .icon-btn:focus-visible, #camera .icon-btn:focus-visible,
+#preview .icon-btn:focus-visible, .files-actions button:focus-visible,
+.cam-shutter:focus-visible, .file-name:focus-visible, .crumb:focus-visible {
+  outline: 2px solid #fff; outline-offset: 2px;
+}
+
+/* Навигация по папкам: строка пути как в адресной строке, без коробки. */
+.files-bar { display: flex; align-items: center; gap: 2px; margin: 16px 0 16px; }
+.files-path { display: flex; align-items: center; flex-wrap: wrap; gap: 1px; min-width: 0; margin-left: 6px; }
 .crumb {
-  background: none; border: none; cursor: pointer; padding: 2px 3px;
-  color: var(--muted); font-family: var(--mono); font-size: 11.5px;
+  background: none; border: none; cursor: pointer; padding: 4px 2px;
+  color: #8d8d8d; font-size: 15px;
 }
-.crumb:hover { color: var(--accent); }
-.crumb-sep { color: var(--faint); font-family: var(--mono); font-size: 11.5px; }
-.files-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
-.btn-ghost {
-  padding: 8px 12px; border-radius: var(--r); cursor: pointer;
-  background: var(--surface-2); border: 1px solid var(--border-strong);
-  color: var(--muted); font-size: 12.5px;
+.crumb:hover { color: #fff; }
+/* Текущая папка — единственная светлая: так видно, где ты, без жирного шрифта. */
+.crumb:last-of-type { color: #f0f0f0; }
+.crumb-sep { color: #4a4a4a; font-size: 15px; }
+
+/* Три способа загрузить — карточка-список, а не три кнопки в ряд: на 375 px кнопки
+   сжимались до нечитаемых, а строки списка читаются одинаково на любом экране. */
+.files-actions {
+  display: flex; flex-direction: column;
+  background: #161616; border-radius: 24px; padding: 4px 18px; margin-bottom: 16px;
 }
-.btn-ghost:hover { color: var(--text); border-color: var(--accent); }
+.files-actions button {
+  display: flex; align-items: center; gap: 16px; width: 100%;
+  padding: 16px 0; background: none; border: none; cursor: pointer;
+  color: #f0f0f0; font-size: 18px; text-align: left; min-height: 60px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.files-actions button:last-child { border-bottom: none; }
+.files-actions button:active { opacity: 0.55; }
+.act-label { flex: 1; min-width: 0; }
+.act-chevron { flex: none; color: #4f4f4f; font-size: 20px; line-height: 1; }
+
 .files-progress {
-  font-family: var(--mono); font-size: 11.5px; color: var(--accent);
-  padding: 6px 2px 8px;
+  font-size: 14px; color: #b9b9b9; padding: 2px 4px 12px;
+  font-variant-numeric: tabular-nums;
 }
-.files-list { display: flex; flex-direction: column; }
+.files-list {
+  display: flex; flex-direction: column;
+  background: #161616; border-radius: 24px; padding: 4px 18px;
+}
+.files-list .rail-empty { color: #8d8d8d; font-size: 15px; line-height: 1.5; padding: 20px 0; }
+.file-row {
+  display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 8px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.file-row:last-child { border-bottom: none; }
+.file-name {
+  flex: 1; min-width: 0; text-align: left; background: none; border: none; cursor: pointer;
+  color: #f0f0f0; font-size: 17px; font-weight: 400; padding: 4px 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.file-name:hover { color: #fff; }
+.file-meta { flex: none; color: #7a7a7a; font-size: 14px; font-variant-numeric: tabular-nums; }
+.file-actions { flex: none; display: flex; gap: 2px; }
+.file-actions .icon-btn { min-width: 36px; height: 36px; font-size: 15px; }
+#files .icon-btn.danger:hover { color: #ff6b64; background: rgba(255, 107, 100, 0.1); }
 
 /* ── Камера ───────────────────────────────────────────────────────────────
-   Живой предпросмотр намеренно чёрный, без рамок и подписей внутри кадра: любая
-   накладка поверх картинки мешает видеть, что именно попадёт в снимок. */
-.camera-sheet { max-width: 720px; }
+   Предпросмотр — единственное «окно» на экране: чёрная карточка со скруглением,
+   без рамок и подписей внутри кадра. Всё остальное вокруг молчит. */
 .cam-stage {
-  position: relative; overflow: hidden;
-  background: #000; border: 1px solid var(--border-strong); border-radius: var(--r);
+  position: relative; overflow: hidden; flex: 0 0 auto;
+  background: #000; border: none; border-radius: 24px;
   display: flex; align-items: center; justify-content: center; min-height: 148px;
 }
-/* Пока потока нет (отказ в доступе, камера не открылась) чёрный прямоугольник ни к чему:
-   остаётся компактная плашка с объяснением. */
+/* Пока потока нет (отказ в доступе, камера не открылась), чёрный прямоугольник
+   ни к чему: остаётся компактная плашка с объяснением. */
 .cam-stage:not(.live) video { display: none; }
 .cam-stage video {
-  display: block; width: 100%; max-height: 62dvh;
+  display: block; width: 100%; max-height: 58dvh;
   object-fit: contain; background: #000;
 }
 .cam-stage video.mirrored { transform: scaleX(-1); }
@@ -360,70 +419,78 @@ button { font-family: inherit; }
 }
 @keyframes cam-flash { from { opacity: 0.85; } to { opacity: 0; } }
 .cam-note {
-  position: absolute; inset: auto 10px 10px;
-  margin: 0; padding: 7px 9px; border-radius: var(--r);
-  background: rgba(2, 4, 8, 0.68); color: var(--muted);
-  font-size: 11.5px; line-height: 1.45;
+  position: absolute; inset: auto 12px 12px;
+  margin: 0; padding: 10px 12px; border-radius: 14px;
+  background: rgba(0, 0, 0, 0.66); color: #b9b9b9;
+  font-size: 14px; line-height: 1.45;
 }
 .cam-note:empty { display: none; }
+/* Без потока текст не висит накладкой на кадре, которого нет: это просто абзац
+   на чёрном, как описание разрешения в системном экране. */
+.cam-stage:not(.live) .cam-note {
+  position: static; inset: auto; background: none; padding: 18px 4px;
+  color: #8d8d8d; font-size: 15px; line-height: 1.5;
+}
+
 /* Сетка, а не flex по центру: когда второй камеры нет и переключатель скрыт,
-   затвор всё равно остаётся посередине, а не съезжает влево. */
+   затвор остаётся посередине. Колонки заданы явно — `[hidden]` убирает элемент
+   из потока, и при автоматической расстановке затвор съезжал в первую колонку. */
 .cam-bar {
   display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
-  gap: 12px; margin-top: 14px;
+  gap: 12px; margin-top: 22px;
 }
-/* Колонки заданы явно: `[hidden]` убирает элемент из потока, и при автоматической
-   расстановке затвор съезжал в первую колонку, когда второй камеры нет. */
 .cam-bar #cam-switch { grid-column: 1; justify-self: start; }
 .cam-bar #cam-shoot { grid-column: 2; }
 .cam-bar #cam-native { grid-column: 3; justify-self: end; }
+
+/* Затвор — белое кольцо с белой точкой: единственное «цветное» пятно на чёрном. */
 .cam-shutter {
-  width: 60px; height: 60px; flex: none; border-radius: 50%; cursor: pointer;
-  border: 3px solid var(--border-strong);
-  background: rgba(88, 166, 255, 0.16); color: var(--accent);
-  font-size: 20px; line-height: 1;
+  width: 74px; height: 74px; flex: none; padding: 0; cursor: pointer;
+  border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.9); background: none;
+  position: relative;
 }
-.cam-shutter:active:not(:disabled) { transform: scale(0.94); }
-.cam-shutter:disabled { opacity: 0.4; cursor: default; }
-.cam-hint { margin: 12px 0 0; font-size: 11.5px; color: var(--faint); line-height: 1.5; }
-.cam-hint span { font-family: var(--mono); color: var(--muted); }
-.file-row {
-  display: flex; align-items: center; gap: 8px;
-  padding: 7px 2px; border-bottom: 1px solid var(--border);
+.cam-shutter::after {
+  content: ''; position: absolute; inset: 8px; border-radius: 50%;
+  background: #fff; transition: transform 0.12s ease;
 }
-.file-row:last-child { border-bottom: none; }
-.file-icon { flex: none; font-size: 14px; width: 18px; text-align: center; }
-.file-name {
-  flex: 1; min-width: 0; text-align: left; background: none; border: none; cursor: pointer;
-  color: var(--text); font-size: 12.5px; padding: 2px 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.file-name:hover { color: var(--accent); }
-.file-meta { flex: none; color: var(--faint); font-family: var(--mono); font-size: 10.5px; }
-.file-actions { flex: none; display: flex; gap: 4px; }
-.file-actions .icon-btn { min-width: 30px; height: 28px; font-size: 12px; }
-.icon-btn.danger:hover { color: var(--red); border-color: rgba(248, 81, 73, 0.6); }
+.cam-shutter:active:not(:disabled)::after { transform: scale(0.9); }
+.cam-shutter:disabled { opacity: 0.32; cursor: default; }
 
-.preview-box {
-  width: 100%; max-width: 900px; background: var(--surface);
-  border: 1px solid var(--border-strong); border-radius: 12px; padding: 12px 14px 16px;
+.cam-text-btn {
+  background: none; border: none; cursor: pointer; text-align: right;
+  color: #9a9a9a; font-size: 13px; line-height: 1.25; padding: 8px 2px;
 }
-.preview-box header { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
-.preview-box header span { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.preview-box header .icon-btn { margin-left: auto; }
+.cam-text-btn:hover { color: #fff; }
+.cam-text-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+.cam-hint { margin: 20px 0 0; font-size: 14px; color: #7a7a7a; line-height: 1.5; }
+.cam-hint span { color: #b9b9b9; }
+
+/* ── Просмотр файла ─────────────────────────────────────────────────────── */
+#preview .preview-box { width: 100%; max-width: 900px; }
+#preview .sheet-sub { font-family: var(--sans); font-size: 14px; margin: 0; }
 .preview-body { display: flex; justify-content: center; }
-.preview-body img { max-width: 100%; max-height: 72dvh; border-radius: var(--r); }
+.preview-body img { max-width: 100%; max-height: 72dvh; border-radius: 20px; }
 
+/* На телефоне — не карточка поверх затемнения, а целый чёрный экран: ровно так
+   выглядит системный экран из референса, и панель не спорит с терминалом под ней. */
 @media (max-width: 860px) {
-  .files-sheet { padding: 14px 12px 18px; }
-  /* Три кнопки в ряд на 375 px: текст в одну строку, иначе «Снять фото» ломается на две. */
-  .files-actions { gap: 6px; }
-  .files-actions .btn-primary, .files-actions .btn-ghost {
-    flex: 1 1 0; min-width: 0; padding: 9px 6px; font-size: 11.5px; white-space: nowrap;
-    overflow: hidden; text-overflow: ellipsis;
+  #files.overlay, #camera.overlay, #preview.overlay { padding: 0; }
+  #files .sheet, #camera .sheet, #preview .preview-box {
+    width: 100%; max-width: none; min-height: 100dvh; border-radius: 0;
+    padding: max(16px, env(safe-area-inset-top)) 18px calc(24px + env(safe-area-inset-bottom));
   }
+  .sheet-head h2 { font-size: 28px; }
+  .sheet-sub { font-size: 14px; }
+  .files-actions button { font-size: 17px; padding: 14px 0; }
+  .file-name { font-size: 16px; }
   .file-meta { display: none; }
-  .file-actions .icon-btn { min-width: 32px; height: 30px; }
+  .file-actions .icon-btn { min-width: 34px; height: 34px; }
   .preview-body img { max-height: 64dvh; }
-  .cam-stage video { max-height: 52dvh; }
+  /* Во весь экран предпросмотр тянется, а не висит полоской: затвор уходит вниз,
+     под большой палец, как в камере. */
+  .cam-shutter { width: 68px; height: 68px; }
+  /* Затвор внизу, под большой палец: кадр сверху, кнопки на краю экрана —
+     так же устроены камеры на телефоне. */
+  .cam-bar { margin-top: auto; padding-top: 24px; }
 }

@@ -874,14 +874,11 @@ function renderFiles() {
     const row = document.createElement('div');
     row.className = 'file-row';
 
-    const icon = document.createElement('span');
-    icon.className = 'file-icon';
-    icon.textContent = entry.dir ? '📁' : IMAGE_RE.test(entry.name) ? '🖼' : '📄';
-    row.append(icon);
-
     const name = document.createElement('button');
     name.className = 'file-name';
-    name.textContent = entry.name;
+    // Тип показывается знаком, а не иконкой: «/» в конце — каталог, всё остальное файл.
+    // Иконки-эмодзи спорили с монохромным интерфейсом и были единственным цветным пятном.
+    name.textContent = entry.dir ? `${entry.name}/` : entry.name;
     name.title = full;
     name.addEventListener('click', () => {
       if (entry.dir) filesList(full).catch((e) => toast(e.message, 'error'));
@@ -892,7 +889,8 @@ function renderFiles() {
 
     const meta = document.createElement('span');
     meta.className = 'file-meta';
-    meta.textContent = entry.dir ? '' : `${formatBytes(entry.size)} · ${formatDate(entry.mtime)}`;
+    // Пустые части не оставляют висящий разделитель: у файла без mtime было «91 Б ·».
+    meta.textContent = entry.dir ? '' : [formatBytes(entry.size), formatDate(entry.mtime)].filter(Boolean).join(' · ');
     row.append(meta);
 
     const actions = document.createElement('div');
@@ -902,7 +900,7 @@ function renderFiles() {
       const eye = document.createElement('button');
       eye.className = 'icon-btn';
       eye.title = 'Посмотреть';
-      eye.textContent = '👁';
+      eye.textContent = '⤢';
       eye.addEventListener('click', (event) => {
         event.stopPropagation();
         previewImage(full, entry.name).catch((e) => toast(e.message, 'error'));
@@ -1225,8 +1223,8 @@ async function startCamera(deviceId = null) {
     // Запрет доступа — решение пользователя, а не поломка: говорим, что делать дальше.
     setCamNote(
       err.name === 'NotAllowedError' || err.name === 'SecurityError'
-        ? 'Доступ к камере запрещён. Разреши его в настройках сайта или сними штатной камерой (📱).'
-        : `Камера не открылась: ${err.name}. Можно снять штатной камерой (📱).`,
+        ? 'Доступ к камере запрещён. Разреши его в настройках сайта или снимай штатной камерой — кнопка «Штатная камера».'
+        : `Камера не открылась: ${err.name}. Снимай штатной камерой — кнопка «Штатная камера».`,
     );
     return;
   }

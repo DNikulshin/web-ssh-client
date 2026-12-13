@@ -79,6 +79,21 @@ async function login(page) {
   await page.waitForSelector('#app:not(.hidden)', { timeout: 15000 });
 }
 
+/** Добавляет демо-хост, если база пустая: скрипт не должен зависеть от прошлых прогонов. */
+async function ensureHost(page) {
+  await page.click('#btn-settings');
+  await page.waitForSelector('#settings:not(.hidden)', { timeout: 5000 });
+  const hasHost = await page.$('#list-hosts .rail-item');
+  if (!hasHost) {
+    await page.fill('#host-label', 'fake');
+    await page.fill('#host-address', '127.0.0.1');
+    await page.fill('#host-user', 'dev');
+    await page.click('#form-host button[type=submit]');
+    await page.waitForSelector('#list-hosts .rail-item', { timeout: 10000 });
+  }
+  await page.click('#btn-close-settings');
+}
+
 /**
  * Открывает сессию по первому хосту и ждёт именно новую активную вкладку.
  * «#tabs .tab» совпадает и с кнопкой «+», а сессия поднимается асинхронно
@@ -115,10 +130,12 @@ const pageErrors = [];
 phone.on('pageerror', (e) => pageErrors.push(e.message));
 
 await login(phone);
+await ensureHost(phone);
 await phone.click('#btn-rail');
 await phone.waitForSelector('#list-hosts .rail-item', { timeout: 15000 });
 await startSession(phone, { mobile: true });
 await openFiles(phone);
+await phone.screenshot({ path: `${SHOTS}/files-sheet-mobile.png` });
 
 await phone.click('#files-camera');
 await phone.waitForSelector('#camera:not(.hidden)', { timeout: 5000 });
@@ -180,6 +197,7 @@ await denied.addInitScript(() => {
   navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('denied', 'NotAllowedError'));
 });
 await login(denied);
+await ensureHost(denied);
 await denied.click('#btn-rail');
 await denied.waitForSelector('#list-hosts .rail-item', { timeout: 15000 });
 await startSession(denied, { mobile: true });
@@ -198,7 +216,7 @@ const big = await makeBigPng(browser);
 const deskCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const desk = await deskCtx.newPage();
 await login(desk);
-await desk.waitForSelector('#list-hosts .rail-item', { timeout: 15000 });
+await ensureHost(desk);
 await startSession(desk);
 await openFiles(desk);
 await desk.setInputFiles('#input-gallery', big);
