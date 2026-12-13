@@ -11,6 +11,8 @@
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   }
   h1 { font-size: 18px; font-weight: 650; margin: 0 0 6px; }
+  h2 { font-size: 11px; letter-spacing: .09em; text-transform: uppercase; color: #6e7681;
+       font-weight: 650; margin: 30px 0 12px; }
   p { color: #8b949e; font-size: 13px; line-height: 1.6; margin: 0 0 22px; max-width: 80ch; }
   .row { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
   figure { margin: 0; }
@@ -26,17 +28,48 @@
   <p>
     Снято с работающего сервиса в фейковом режиме (<code>WEB_SSH_FAKE_SESSIONS=true</code>), поэтому
     в терминале <code>[fake] tick N</code>: это настоящий xterm через настоящий WebSocket и SQLite,
-    просто вместо SSH — эхо-транспорт. Две сессии к одному хосту, статус-бар показывает размер pty
-    и <code>hist N</code> — до какого чанка восстановлена история из БД.
+    просто вместо SSH — эхо-транспорт. Две сессии, статус-бар показывает адрес хоста, размер pty
+    и <code>history seq N</code> — до какого чанка восстановлена история из БД.
+    Обновить снимки: <code>tools/shots.mjs</code> (см. <code>docs/testing.md</code>).
   </p>
+
+  <h2>Ноутбук</h2>
   <div class="row">
     <figure class="wide">
-      <figcaption>Desktop · 1440×900</figcaption>
-      <img src="desktop-1440.png" alt="Web SSH на десктопе: рельс сессий, две вкладки-консоли, статус-бар" />
+      <figcaption>1440×900 · две консоли, активна первая</figcaption>
+      <img src="desktop-1440.png" alt="Web SSH на ноутбуке: бренд, рельс сессий и хостов, две вкладки-консоли, статус-бар" />
+    </figure>
+  </div>
+
+  <h2>Телефон</h2>
+  <div class="row">
+    <figure class="narrow">
+      <figcaption>390×844 · терминал и панель клавиш</figcaption>
+      <img src="mobile-390.png" alt="Web SSH на телефоне: шапка с именем сессии, вкладки, терминал, панель клавиш, статус-бар" />
     </figure>
     <figure class="narrow">
-      <figcaption>Mobile · 390×844</figcaption>
-      <img src="mobile-390.png" alt="Web SSH на телефоне: вкладки, терминал, панель клавиш" />
+      <figcaption>рельс в drawer</figcaption>
+      <img src="mobile-drawer.png" alt="Рельс сессий и хостов выехал поверх терминала, шапка и панель клавиш остались" />
+    </figure>
+  </div>
+
+  <h2>Файлы и камера</h2>
+  <div class="row">
+    <figure class="narrow">
+      <figcaption>файлы: список и три способа загрузки</figcaption>
+      <img src="files-sheet-mobile.png" alt="Панель файлов: путь, строки «Снять фото», «Из галереи», «Любой файл», список файлов" />
+    </figure>
+    <figure class="narrow">
+      <figcaption>живая камера</figcaption>
+      <img src="files-camera-live-mobile.png" alt="Живая камера: предпросмотр, затвор, кнопка штатной камеры" />
+    </figure>
+    <figure class="narrow">
+      <figcaption>снимки ушли на сервер</figcaption>
+      <img src="files-camera-after-shots-mobile.png" alt="Список файлов с загруженными снимками photo-*.jpg" />
+    </figure>
+    <figure class="narrow">
+      <figcaption>отказ в доступе к камере</figcaption>
+      <img src="files-camera-denied-mobile.png" alt="Объяснение, что доступ запрещён, и путь через штатную камеру" />
     </figure>
   </div>
 </body>
