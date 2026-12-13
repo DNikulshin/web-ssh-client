@@ -101,4 +101,4 @@ node --watch src/index.ts     # http://127.0.0.1:3000
 
 ## Лицензия
 
-Не задана — решается владельцем.
+MIT — см. [`LICENSE`](LICENSE).
