@@ -813,6 +813,7 @@ async function openFiles() {
 }
 
 function closeFiles() {
+  stopCamera();
   $('#files').classList.add('hidden');
   if (files.ws) {
     try {
@@ -1148,6 +1149,250 @@ async function uploadOne(file) {
   await finished;
 }
 
+// ── Камера и подготовка снимков ─────────────────────────────────────────────────────
+// Два пути к одной цели. Живая камера (getUserMedia) даёт предпросмотр и несколько снимков
+// подряд, но существует только в secure context: по http её нет вовсе. Штатная камера
+// телефона (`<input capture>`) работает и по http, зато один снимок за раз и без
+// предпросмотра. Поэтому живая — основной путь, штатная — запасной, а не «одна вместо другой».
+
+const CAM_MAX_EDGE = 2560;                // длинная сторона кадра после сжатия
+const CAM_KEEP_BYTES = 2.5 * 1024 * 1024; // меньше этого и без превышения стороны — не трогаем
+const CAM_QUALITY = 0.88;
+
+const cam = {
+  stream: null,
+  devices: [],
+  currentId: null,
+  facing: 'environment',
+  busy: false,
+};
+
+function camSupported() {
+  return Boolean(navigator.mediaDevices?.getUserMedia) && window.isSecureContext;
+}
+
+async function openCamera() {
+  if (!files.ws || !files.path) {
+    toast('Сначала открой папку назначения', 'error');
+    return;
+  }
+  if (!camSupported()) {
+    // Не тупик: по http и в старых браузерах остаётся штатная камера телефона.
+    toast('Живая камера недоступна (нужен https) — открываю штатную');
+    $('#input-camera').click();
+    return;
+  }
+  $('#cam-target').textContent = files.path;
+  $('#cam-path').textContent = files.path;
+  $('#camera').classList.remove('hidden');
+  await startCamera();
+}
+
+function closeCamera() {
+  stopCamera();
+  $('#camera').classList.add('hidden');
+}
+
+function stopCamera() {
+  cam.stream?.getTracks().forEach((track) => track.stop());
+  cam.stream = null;
+  const video = $('#cam-video');
+  video.srcObject = null;
+  video.classList.remove('mirrored');
+  video.closest('.cam-stage')?.classList.remove('live');
+  $('#cam-shoot').disabled = true;
+  setCamNote('');
+}
+
+function setCamNote(text) {
+  $('#cam-note').textContent = text;
+}
+
+async function startCamera(deviceId = null) {
+  stopCamera();
+  setCamNote('Прошу доступ к камере…');
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      // ideal, а не exact: на ноутбуке с единственной камерой требование «задней»
+      // упало бы с OverconstrainedError вместо выбора разумного дефолта.
+      video: deviceId
+        ? { deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+        : { facingMode: { ideal: cam.facing }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      audio: false,
+    });
+  } catch (err) {
+    // Запрет доступа — решение пользователя, а не поломка: говорим, что делать дальше.
+    setCamNote(
+      err.name === 'NotAllowedError' || err.name === 'SecurityError'
+        ? 'Доступ к камере запрещён. Разреши его в настройках сайта или сними штатной камерой (📱).'
+        : `Камера не открылась: ${err.name}. Можно снять штатной камерой (📱).`,
+    );
+    return;
+  }
+  cam.stream = stream;
+  const video = $('#cam-video');
+  video.srcObject = stream;
+  const track = stream.getVideoTracks()[0];
+  const settings = track?.getSettings?.() ?? {};
+  cam.facing = settings.facingMode || cam.facing;
+  // Зеркалим только фронтальную: иначе человек видит себя непривычно, а текст на задней
+  // камере (документ, экран) читался бы наоборот.
+  video.classList.toggle('mirrored', cam.facing === 'user');
+  video.closest('.cam-stage')?.classList.add('live');
+  try {
+    await video.play();
+  } catch {
+    /* autoplay + playsinline подхватит сам: жест пользователя уже был (клик по «Снять фото») */
+  }
+  setCamNote('');
+  $('#cam-shoot').disabled = false;
+  await refreshCameras(settings.deviceId);
+}
+
+async function refreshCameras(currentId) {
+  try {
+    const all = await navigator.mediaDevices.enumerateDevices();
+    cam.devices = all.filter((d) => d.kind === 'videoinput');
+  } catch {
+    cam.devices = [];
+  }
+  // Переключатель нужен только когда камер две: на ноутбуке кнопка была бы мёртвой.
+  $('#cam-switch').hidden = cam.devices.length < 2;
+  cam.currentId = currentId || null;
+}
+
+async function switchCamera() {
+  if (cam.devices.length < 2) return;
+  const idx = cam.devices.findIndex((d) => d.deviceId === cam.currentId);
+  const next = cam.devices[(idx + 1) % cam.devices.length];
+  await startCamera(next.deviceId);
+}
+
+async function shootFromCamera() {
+  const video = $('#cam-video');
+  // Сразу после открытия кадр ещё нулевой — снимать нечего; второй клик во время
+  // отправки слал бы файл параллельно, а канал загрузки в протоколе один.
+  if (!cam.stream || !video.videoWidth || cam.busy) return;
+  cam.busy = true;
+  $('#cam-shoot').disabled = true;
+  try {
+    const width = video.videoWidth;
+    const height = video.videoHeight;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (video.classList.contains('mirrored')) {
+      ctx.translate(width, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(video, 0, 0, width, height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+    if (!blob) throw new Error('кадр не собрался в JPEG');
+    flashShutter();
+    const file = new File([blob], snapshotName(), { type: 'image/jpeg', lastModified: Date.now() });
+    await uploadFiles([file]);
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    cam.busy = false;
+    if (cam.stream) $('#cam-shoot').disabled = false;
+  }
+}
+
+function flashShutter() {
+  const stage = $('#cam-video').closest('.cam-stage');
+  if (!stage) return;
+  stage.classList.remove('flash');
+  void stage.offsetWidth; // перезапуск анимации: без этого второй снимок уже не мигает
+  stage.classList.add('flash');
+  setTimeout(() => stage.classList.remove('flash'), 320);
+}
+
+function snapshotName() {
+  const now = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}`;
+  let name = `photo-${stamp}.jpg`;
+  // Имя из секунды может совпасть (серийная съёмка), а молча затирать прошлый кадр нельзя.
+  const taken = new Set(files.entries.filter((e) => !e.dir).map((e) => e.name));
+  let n = 1;
+  while (taken.has(name)) {
+    n += 1;
+    name = `photo-${stamp}-${n}.jpg`;
+  }
+  return name;
+}
+
+/**
+ * Готовит выбранные файлы к отправке: сжимает тяжёлые картинки и переименовывает снимки
+ * штатной камеры. Сжатие не косметика: канал загрузки последовательный (чанк → ack),
+ * и на мобильной сети 8 МиБ фото с телефона — это десятки секунд ожидания.
+ */
+async function preparePicked(list, { fromCamera = false } = {}) {
+  const out = [];
+  let shrunk = 0;
+  for (const file of list) {
+    let prepared = file;
+    try {
+      prepared = await shrinkImage(file);
+    } catch {
+      // HEIC и битые файлы: декодировать нечем — отдаём как есть, терять файл хуже.
+      prepared = file;
+    }
+    if (prepared !== file) shrunk += 1;
+    if (fromCamera) {
+      // Штатная камера даёт «image.jpg» каждый раз: без переименования второй снимок
+      // спрашивал бы «перезаписать?» и затирал первый.
+      prepared = new File([prepared], snapshotName(), {
+        type: prepared.type || 'image/jpeg',
+        lastModified: Date.now(),
+      });
+    } else if (prepared !== file) {
+      prepared = new File([prepared], `${file.name.replace(/\.[^.]+$/, '')}.jpg`, {
+        type: 'image/jpeg',
+        lastModified: Date.now(),
+      });
+    }
+    out.push(prepared);
+  }
+  if (fromCamera) toast(`Снято: ${out.length} → ${files.path}`);
+  if (shrunk) toast(`Сжато перед отправкой: ${shrunk} — так быстрее на мобильной сети`);
+  return out;
+}
+
+async function shrinkImage(file) {
+  if (!file.type.startsWith('image/')) return file;
+  if (file.type === 'image/svg+xml' || file.type === 'image/gif') return file; // вектор и анимация: перекодирование ломает
+  let bitmap;
+  try {
+    // imageOrientation: 'from-image' — иначе снимок с телефона лёг бы на бок: EXIF-поворот
+    // применяется при отрисовке, а не при чтении байтов.
+    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  } catch {
+    bitmap = await createImageBitmap(file);
+  }
+  try {
+    const longEdge = Math.max(bitmap.width, bitmap.height);
+    const scale = Math.min(1, CAM_MAX_EDGE / Math.max(1, longEdge));
+    // Небольшой файл не перекодируем: потеря качества без выигрыша во времени.
+    if (scale === 1 && file.size <= CAM_KEEP_BYTES) return file;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', CAM_QUALITY));
+    // Перекодированный кадр может выйти больше исходного (уже сжатый JPEG): тогда исходник
+    // честнее — качество выше при том же времени отправки.
+    if (!blob || blob.size >= file.size) return file;
+    return blob;
+  } finally {
+    bitmap.close?.();
+  }
+}
+
 // ── Настройки: хосты и креды ────────────────────────────────────────────────────────
 
 function openSettings() {
@@ -1288,19 +1533,44 @@ function bindStaticHandlers() {
   $('#files-mkdir').addEventListener('click', filesMkdir);
   // Три разных input: capture открывает камеру, accept=image/* без capture — галерею,
   // без accept — любой файл. Один элемент так себя не ведёт ни на iOS, ни на Android.
-  $('#files-camera').addEventListener('click', () => $('#input-camera').click());
+  $('#files-camera').addEventListener('click', () => openCamera().catch((e) => toast(e.message, 'error')));
   $('#files-gallery').addEventListener('click', () => $('#input-gallery').click());
   $('#files-any').addEventListener('click', () => $('#input-any').click());
-  for (const selector of ['#input-camera', '#input-gallery', '#input-any']) {
+  $('#btn-close-cam').addEventListener('click', closeCamera);
+  $('#cam-shoot').addEventListener('click', () => shootFromCamera());
+  $('#cam-switch').addEventListener('click', () => switchCamera().catch((e) => toast(e.message, 'error')));
+  // На телефоне штатная камера — единственный путь, если нет https или браузер без getUserMedia.
+  $('#cam-native').addEventListener('click', () => {
+    closeCamera();
+    $('#input-camera').click();
+  });
+  for (const [selector, fromCamera] of [
+    ['#input-camera', true],
+    ['#input-gallery', false],
+    ['#input-any', false],
+  ]) {
     const input = $(selector);
     input.addEventListener('change', () => {
       // Снимок FileList до сброса value: список живой, и `input.value = ''` его опустошает.
-      // Без копии загрузка молча ничего не делает.
+      // Без копии отправка молча ничего не делает.
       const picked = Array.from(input.files || []);
       input.value = '';
-      uploadFiles(picked).catch((e) => toast(e.message, 'error'));
+      preparePicked(picked, { fromCamera })
+        .then((list) => uploadFiles(list))
+        .catch((e) => toast(e.message, 'error'));
     });
   }
+
+  // Свернул вкладку — гасим поток: иначе камера на телефоне продолжает работать,
+  // а пользователь об этом не знает. Вернулся — поднимаем заново, браузер сам не вернёт.
+  document.addEventListener('visibilitychange', () => {
+    const cameraOpen = !$('#camera').classList.contains('hidden');
+    if (document.hidden) {
+      if (cameraOpen) stopCamera();
+      return;
+    }
+    if (cameraOpen && !cam.stream) startCamera().catch((e) => setCamNote(e.message));
+  });
 
   const rail = $('#rail');
   const scrim = $('#scrim');
@@ -1344,6 +1614,7 @@ function bindStaticHandlers() {
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
     if (!$('#preview').classList.contains('hidden')) return closePreview();
+    if (!$('#camera').classList.contains('hidden')) return closeCamera();
     if (!$('#files').classList.contains('hidden')) return closeFiles();
     if (!$('#settings').classList.contains('hidden')) closeSettings();
   });

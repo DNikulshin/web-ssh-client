@@ -10,6 +10,14 @@ node tools/verify.mjs        # типы + тесты, одна команда
 node tools/verify.mjs 2>&1 | tee artifacts/selftest.log   # для отчёта
 ```
 
+Интерфейс камеры — отдельный прогон в живом браузере (Playwright в зависимостях нет, путь
+передаётся снаружи), сервер при этом поднимается в эхо-режиме:
+
+```bash
+WEB_SSH_FAKE_SESSIONS=true WEB_SSH_DATA_DIR=/tmp/wss-cam WEB_SSH_PORT=3111 node src/index.ts &
+PLAYWRIGHT_MODULE=<путь к playwright/index.mjs> node tools/check-camera.mjs
+```
+
 Отдельно:
 
 ```bash

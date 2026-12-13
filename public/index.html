@@ -186,10 +186,11 @@
       <nav class="files-path" id="files-path"></nav>
     </div>
 
-    <!-- Три входа намеренно разделены: на телефоне capture открывает камеру сразу,
+    <!-- Три входа намеренно разделены: «Снять фото» открывает живую камеру (getUserMedia),
+         если она доступна; на телефоне capture открывает штатную камеру сразу,
          а accept=image/* без capture — галерею. Один общий input так не умеет. -->
     <div class="files-actions">
-      <button id="files-camera" class="btn-primary">📷 Снять фото</button>
+      <button id="files-camera" class="btn-primary" title="Живая камера ноутбука или штатная камера телефона">📷 Снять фото</button>
       <button id="files-gallery" class="btn-ghost">🖼 Из галереи</button>
       <button id="files-any" class="btn-ghost">📎 Любой файл</button>
     </div>
@@ -199,6 +200,26 @@
 
     <div class="files-progress hidden" id="files-progress"></div>
     <div class="files-list" id="files-list"></div>
+  </div>
+</div>
+
+<!-- ── Камера: живой поток, несколько снимков подряд ─────────────────────── -->
+<div id="camera" class="overlay hidden">
+  <div class="sheet camera-sheet">
+    <header>
+      <h2>Камера <span class="files-host" id="cam-target"></span></h2>
+      <button id="btn-close-cam" class="icon-btn sheet-close" title="Закрыть">✕</button>
+    </header>
+    <div class="cam-stage">
+      <video id="cam-video" playsinline muted autoplay></video>
+      <p class="cam-note" id="cam-note"></p>
+    </div>
+    <div class="cam-bar">
+      <button id="cam-switch" class="icon-btn" title="Сменить камеру" hidden>⇄</button>
+      <button id="cam-shoot" class="cam-shutter" title="Снять" disabled>●</button>
+      <button id="cam-native" class="icon-btn" title="Штатной камерой телефона">📱</button>
+    </div>
+    <p class="cam-hint">Снимок уходит в <span id="cam-path">—</span>. Можно снимать несколько подряд.</p>
   </div>
 </div>
 
